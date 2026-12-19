@@ -172,7 +172,11 @@ impl Clip {
         #[cfg(not(feature = "portable"))]
         let analysis = vad::predict(&model, &samples);
         let scores = analysis.context("Silero VAD could not detect speech")?;
-        let mut pauses = vad::pauses(&scores, false);
+        self.store_vad(&scores)
+    }
+
+    fn store_vad(&self, scores: &[f32]) -> Result<()> {
+        let mut pauses = vad::pauses(scores, false);
         let expected = (self.stereo.len() / 2).div_ceil(1536);
         ensure!(
             pauses.len().abs_diff(expected) <= 1,
