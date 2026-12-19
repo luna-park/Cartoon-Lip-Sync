@@ -115,7 +115,7 @@ pub(crate) fn model_path(name: &str) -> Result<std::path::PathBuf> {
         .parent()
         .and_then(|p| p.parent())
         .and_then(|p| p.parent())
-        .context("Путь к проекту не найден")?
+        .context("Could not locate the project folder")?
         .join(local))
 }
 
@@ -133,7 +133,7 @@ pub fn analyze(samples: &[f32]) -> Result<Analysis> {
         let model = model_path("offline.onnx")?;
         builder
             .commit_from_file(&model)
-            .with_context(|| format!("Модель {}", model.display()))?
+            .with_context(|| format!("Could not load model {}", model.display()))?
     };
     let outputs = session.run(ort::inputs![input])?;
     let (shape, data) = outputs

@@ -74,7 +74,7 @@ const SHAPES: [Pose; 9] = [
 fn beside_exe(relative: &str) -> Result<PathBuf> {
     Ok(std::env::current_exe()?
         .parent()
-        .context("Не найден каталог приложения")?
+        .context("Could not locate the application folder")?
         .join(relative))
 }
 

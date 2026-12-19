@@ -177,15 +177,26 @@ def assemble(folder, release, packages, version, revision):
         put(ROOT / "licenses" / name, "licenses/" + name)
 
     package_notices(folder, packages, put)
+    heading = f"Cartoon Lip Sync {version} | Windows x64 | luna-park discoteque\n\n"
     (folder / "README.txt").write_text(
-        f"Cartoon Lip Sync {version} | Windows x64 | luna-park discoteque\n\n"
-        "Распакуй архив целиком в папку с правом записи. Запусти CartoonLipSync.exe.\n"
-        "Установка и подключение к интернету не нужны. Модели встроены в EXE.\n"
-        "Оставь ffmpeg.exe, библиотеки и licenses рядом с приложением.\n"
-        "Перетащи аудио в окно. Для шумной записи попробуй флажок Определение речи.\n"
-        "Проекты сохраняй в файлы .cls. История путей находится в data/recent.json.\n"
-        "Перед передачей папки очисти список через меню Проект и проверь личные файлы.\n"
-        "Для командной строки выполни CartoonLipSync.exe --help.\n", encoding="utf-8-sig")
+        heading + "For Russian instructions, see README.ru.txt.\n\n"
+        "Extract the entire archive to a writable folder and run CartoonLipSync.exe.\n"
+        "No installation or internet connection is required. Both models are built into the EXE.\n"
+        "Keep ffmpeg.exe, the DLLs and the licenses folder next to the application.\n"
+        "Drop an audio file into the window. For noisy recordings, try Speech detection.\n"
+        "Save your work as a .cls project. Recent paths are stored in data/recent.json.\n"
+        "Before sharing this folder, clear Recent projects in the Project menu and check for personal files.\n"
+        "For command-line help, run CartoonLipSync.exe --help.\n", encoding="utf-8-sig")
+    (folder / "README.ru.txt").write_text(
+        heading + "Инструкция на английском языке находится в README.txt.\n\n"
+        "Распакуй весь архив в папку с правом записи и запусти CartoonLipSync.exe.\n"
+        "Обе модели встроены в EXE. Установка и подключение к интернету не нужны.\n"
+        "Оставь ffmpeg.exe, библиотеки DLL и папку licenses рядом с приложением.\n"
+        "Перетащи запись в окно или нажми Open audio. Для шумной записи попробуй Speech detection.\n"
+        "Нажми Play для просмотра, Visemes для правки поз и Save для сохранения проекта .cls.\n"
+        "История путей находится в data/recent.json. Перед передачей папки проверь личные файлы\n"
+        "и очисти список через Project → Recent projects → Clear list.\n"
+        "Справка командной строки доступна по команде CartoonLipSync.exe --help.\n", encoding="utf-8-sig")
     files = {f.relative_to(folder).as_posix(): digest(f)
              for f in sorted(folder.rglob("*")) if f.is_file()}
     manifest = dict(version=version, platform=TARGET, embedded_models=MODELS, files=files,

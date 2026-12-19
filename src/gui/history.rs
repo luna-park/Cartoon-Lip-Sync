@@ -80,9 +80,9 @@ impl Studio {
         }
         self.apply_scene(ctx, &target);
         self.status = if redo {
-            "Изменение повторено"
+            "Change redone"
         } else {
-            "Изменение отменено"
+            "Change undone"
         }
         .into();
         self.error = false;
@@ -106,14 +106,14 @@ impl Studio {
         for (x, name, key, enabled, clicked) in [
             (
                 24.,
-                "Отменить",
+                "Undo",
                 "Ctrl+Z",
                 !self.history.past.is_empty(),
                 &mut undo,
             ),
             (
                 136.,
-                "Повторить",
+                "Redo",
                 "Ctrl+Y / Ctrl+Shift+Z",
                 !self.history.future.is_empty(),
                 &mut redo,

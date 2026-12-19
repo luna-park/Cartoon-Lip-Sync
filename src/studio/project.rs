@@ -91,14 +91,14 @@ impl Audio {
             self.vad_pauses
                 .as_ref()
                 .is_none_or(|v| v.len() == samples.div_ceil(1536)),
-            "Длина маски VAD не совпадает с аудио"
+            "The VAD mask length does not match the audio"
         );
         let frames = samples.div_ceil(960);
         ensure!(
             !self.poses.is_empty()
                 && self.poses.len().abs_diff(frames) <= 1
                 && self.refined.len() == self.poses.len(),
-            "Длина анализа не совпадает с аудио"
+            "The analysis length does not match the audio"
         );
         ensure!(
             self.transitions.windows(2).all(|s| s[0] < s[1])
@@ -106,7 +106,7 @@ impl Audio {
                     .transitions
                     .iter()
                     .all(|&hop| hop < 2 * self.poses.len()),
-            "Неверные границы звуков"
+            "Invalid sound boundaries"
         );
         Ok(())
     }
@@ -124,7 +124,7 @@ fn decode(ids: Vec<u8>) -> Result<Vec<Pose>> {
             POSES
                 .get(i as usize)
                 .copied()
-                .context("Неизвестная поза в проекте")
+                .context("Unknown mouth pose in the project")
         })
         .collect()
 }
@@ -135,7 +135,7 @@ fn validate_placement(p: Placement) -> Result<()> {
             && (0.0..=100.0).contains(&p.y)
             && (Placement::MIN..=Placement::MAX).contains(&p.scale)
             && (-180.0..=180.0).contains(&p.angle),
-        "Недопустимое положение слоя"
+        "Invalid layer transform"
     );
     Ok(())
 }
@@ -154,7 +154,7 @@ impl Manifest {
     fn validate(&self) -> Result<()> {
         ensure!(
             matches!(self.format, 1..=VERSION),
-            "Версия проекта {} не поддерживается",
+            "Project format version {} is not supported",
             self.format
         );
         ensure!(
@@ -164,7 +164,7 @@ impl Manifest {
                     .audio
                     .as_ref()
                     .is_none_or(|a| a.vad_pauses.is_some() == self.settings.detect_speech),
-            "Разметка не соответствует формату проекта"
+            "The viseme data does not match the project format"
         );
         let s = self.settings;
         ensure!(
@@ -172,22 +172,22 @@ impl Manifest {
                 && [s.width, s.height]
                     .iter()
                     .all(|n| (64..=1920).contains(n) && n % 2 == 0),
-            "Неверные параметры видео"
+            "Invalid video settings"
         );
         validate_placement(s.placement)?;
         ensure!(
             self.position.is_finite() && self.position >= 0.,
-            "Недопустимая позиция"
+            "Invalid playback position"
         );
         if let Some(photo) = &self.photo {
             validate_placement(photo.placement)?;
             ensure!(
                 (1..=4096).contains(&photo.width) && (1..=4096).contains(&photo.height),
-                "Недопустимый размер фона"
+                "Invalid background dimensions"
             );
             ensure!(
                 !photo.editing || photo.visible,
-                "Нельзя редактировать скрытый фон"
+                "Show the background image before editing it"
             );
         }
         if let Some(audio) = &self.audio {
@@ -196,7 +196,7 @@ impl Manifest {
                     && audio.name.len() <= 1024
                     && !audio.name.contains(['/', '\\', ':', '\0'])
                     && !matches!(audio.name.as_str(), "." | ".."),
-                "Некорректное имя аудио"
+                "Invalid audio filename"
             );
         }
         Ok(())
@@ -206,12 +206,15 @@ impl Manifest {
 fn read_entry(archive: &mut ZipArchive<File>, name: &str, limit: u64) -> Result<Vec<u8>> {
     let file = archive
         .by_name(name)
-        .with_context(|| format!("В проекте отсутствует {name}"))?;
+        .with_context(|| format!("The project is missing {name}"))?;
     let size = file.size();
-    ensure!(size <= limit, "Слишком большой раздел {name}");
+    ensure!(size <= limit, "Project entry {name} is too large");
     let mut data = Vec::new();
     file.take(size + 1).read_to_end(&mut data)?;
-    ensure!(data.len() as u64 == size, "Неверная длина {name}");
+    ensure!(
+        data.len() as u64 == size,
+        "Invalid size for project entry {name}"
+    );
     Ok(data)
 }
 
@@ -243,7 +246,7 @@ impl Project {
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        ensure!(is_project(path), "Используй расширение .cls");
+        ensure!(is_project(path), "Use the .cls file extension");
         let manifest = Manifest {
             format: file_version(self.settings, &self.edits.0),
             edits: self.edits.0.as_ref().clone(),
@@ -281,7 +284,7 @@ impl Project {
                 !c.stereo.is_empty()
                     && c.stereo.len().is_multiple_of(2)
                     && c.stereo.iter().all(|s| s.is_finite()),
-                "Некорректное аудио"
+                "Invalid audio data"
             );
             a.validate_tracks(c.stereo.len() / 2)?;
         }
@@ -290,9 +293,12 @@ impl Project {
         let json = serde_json::to_vec(&manifest)?;
         ensure!(
             json.len() as u64 <= MAX_MANIFEST,
-            "Слишком много данных анализа"
+            "The project contains too much analysis data"
         );
-        let mut tmp = NamedTempFile::new_in(path.parent().context("Нет каталога проекта")?)?;
+        let mut tmp = NamedTempFile::new_in(
+            path.parent()
+                .context("Could not determine the project folder")?,
+        )?;
         let mut zip = ZipWriter::new(tmp.as_file_mut());
         let opts = SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated)
@@ -302,7 +308,7 @@ impl Project {
         if let Some(c) = &self.clip {
             ensure!(
                 c.stereo.len() as u64 * 4 <= MAX_PCM,
-                "Слишком длинная запись для проекта"
+                "The recording is too long to save in a project"
             );
             zip.start_file("stereo.f32le", opts)?;
             c.write_pcm(&mut zip)?;
@@ -320,18 +326,18 @@ impl Project {
         let file = File::open(path)?;
         ensure!(
             file.metadata()?.len() <= 640 * 1024 * 1024,
-            "Файл проекта слишком большой"
+            "The project file is too large"
         );
-        let mut zip = ZipArchive::new(file).context("Повреждённый или неверный файл .cls")?;
+        let mut zip = ZipArchive::new(file).context("Invalid or damaged .cls file")?;
         let manifest: Manifest =
             serde_json::from_slice(&read_entry(&mut zip, "project.json", MAX_MANIFEST)?)
-                .context("Не удалось прочитать описание проекта")?;
+                .context("Could not read the project description")?;
         manifest.validate()?;
         ensure!(
             zip.len()
                 == 1 + usize::from(manifest.audio.is_some())
                     + usize::from(manifest.photo.is_some()),
-            "Неверный состав проекта"
+            "Unexpected project contents"
         );
         let mut result = Self {
             edits: Edits(Arc::new(manifest.edits)),
@@ -341,10 +347,7 @@ impl Project {
         };
         if let Some(a) = manifest.audio {
             let raw = read_entry(&mut zip, "stereo.f32le", MAX_PCM)?;
-            ensure!(
-                !raw.is_empty() && raw.len() % 8 == 0,
-                "Неверная звуковая дорожка"
-            );
+            ensure!(!raw.is_empty() && raw.len() % 8 == 0, "Invalid audio track");
             a.validate_tracks(raw.len() / 8)?;
             let stereo: Vec<_> = raw
                 .as_chunks::<4>()
@@ -354,7 +357,7 @@ impl Project {
                 .collect();
             ensure!(
                 stereo.iter().all(|x| x.is_finite()),
-                "Повреждены отсчёты аудио"
+                "The audio data is damaged"
             );
             let clip = Clip {
                 path: a.name.into(),
@@ -373,7 +376,8 @@ impl Project {
             result.clip = Some(Arc::new(clip));
         }
         if let Some(p) = manifest.photo {
-            let size = IntSize::from_wh(p.width, p.height).context("Пустой фон")?;
+            let size =
+                IntSize::from_wh(p.width, p.height).context("The background image is empty")?;
             let data = read_entry(
                 &mut zip,
                 "photo.rgba",
@@ -384,9 +388,10 @@ impl Project {
                     .0
                     .iter()
                     .all(|[r, g, b, a]| r <= a && g <= a && b <= a),
-                "Неверная прозрачность фона"
+                "Invalid background transparency"
             );
-            let pixels = Pixmap::from_vec(data, size).context("Повреждены пиксели фона")?;
+            let pixels =
+                Pixmap::from_vec(data, size).context("The background image data is damaged")?;
             result.photo = Some(Picture {
                 pixels: Arc::new(pixels),
                 placement: p.placement,
@@ -534,7 +539,7 @@ mod tests {
                 .err()
                 .unwrap()
                 .to_string()
-                .contains("Версия")
+                .contains("format version")
         );
         fs::write(&path, b"PK")?;
         assert!(Project::open(&path).is_err());

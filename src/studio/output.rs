@@ -43,7 +43,7 @@ impl TryFrom<Fields> for Format {
             (Some("webm"), true) => Ok(Self::Webm),
             (Some("png"), true) => Ok(Self::Png),
             (Some("dat"), false) => Ok(Self::Dat),
-            _ => Err("Некорректный формат экспорта"),
+            _ => Err("Invalid export format"),
         }
     }
 }
@@ -73,7 +73,9 @@ impl Format {
                 return Ok(format);
             }
         }
-        bail!("Нужен файл .mp4, .mov, .webm, .dat или новая папка с --png-sequence")
+        bail!(
+            "Choose a .mp4, .mov, .webm or .dat file, or specify a new folder with --png-sequence"
+        )
     }
 }
 
@@ -94,7 +96,7 @@ pub(super) fn moho_name(pose: Option<Pose>) -> &'static str {
 }
 
 pub(super) fn write_dat(mut out: impl Write, frames: &[Option<Pose>]) -> Result<()> {
-    ensure!(!frames.is_empty(), "Пустая дорожка");
+    ensure!(!frames.is_empty(), "The viseme track is empty");
     writeln!(out, "MohoSwitch1")?;
     let mut previous = "";
     let mut last = 0;

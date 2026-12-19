@@ -8,7 +8,7 @@ pub(super) enum Action {
 }
 
 fn dialog() -> rfd::FileDialog {
-    rfd::FileDialog::new().add_filter("Проект Cartoon Lip Sync", &["cls"])
+    rfd::FileDialog::new().add_filter("Cartoon Lip Sync project", &["cls"])
 }
 
 impl Studio {
@@ -88,9 +88,9 @@ impl Studio {
         self.history = Default::default();
         self.apply_scene(ctx, &p);
         self.status = if path.is_some() {
-            "Проект открыт"
+            "Project opened"
         } else {
-            "Новый проект"
+            "New project"
         }
         .into();
         self.error = false;
@@ -113,15 +113,18 @@ impl Studio {
                         .file_stem()
                         .map(|s| format!("{}.cls", s.to_string_lossy()))
                 })
-                .unwrap_or_else(|| "Проект.cls".into());
-            path = dialog().set_file_name(name).save_file();
+                .unwrap_or_else(|| "Untitled.cls".into());
+            path = dialog()
+                .set_title("Save project")
+                .set_file_name(name)
+                .save_file();
         }
         let Some(mut path) = path else { return };
         if path.extension().is_none() {
             path.set_extension("cls");
         }
         let p = self.snapshot();
-        self.start("Сохранение проекта…", move || {
+        self.start("Saving project…", move || {
             p.save(&path)?;
             Ok(Done::Written(path, Box::new(p), next))
         });
@@ -160,17 +163,17 @@ impl Studio {
         if self.pending.is_some() {
             let mut choice = None;
             let response = egui::Modal::new(egui::Id::new("discard-project")).show(&ctx, |ui| {
-                ui.heading("Сохранить изменения проекта?");
-                ui.label("Если продолжить без сохранения, изменения будут потеряны.");
+                ui.heading("Save changes to this project?");
+                ui.label("If you continue without saving, your changes will be lost.");
                 ui.add_space(8.);
                 ui.horizontal(|ui| {
-                    if ui.button("Сохранить").clicked() {
+                    if ui.button("Save").clicked() {
                         choice = Some(true);
                     }
-                    if ui.button("Не сохранять").clicked() {
+                    if ui.button("Don't save").clicked() {
                         choice = Some(false);
                     }
-                    if ui.button("Отмена").clicked() {
+                    if ui.button("Cancel").clicked() {
                         self.pending = None;
                     }
                 });
@@ -194,7 +197,7 @@ impl Studio {
             .as_ref()
             .and_then(|p| p.file_name())
             .map(|s| s.to_string_lossy())
-            .unwrap_or("Без имени".into());
+            .unwrap_or("Untitled".into());
         ui.painter()
             .with_clip_rect(rect(264., 12., w - 454., 28.))
             .text(
@@ -209,18 +212,12 @@ impl Studio {
         }
         let menu = ui.place(
             rect(w - 435., 19., 105., 40.),
-            egui::Button::new(egui::RichText::new("Проект ⏷").size(15.).color(WHITE))
+            egui::Button::new(egui::RichText::new("Project ⏷").size(15.).color(WHITE))
                 .fill(BUTTON)
                 .corner_radius(8)
                 .min_size(vec2(105., 40.)),
         );
-        let mut save = button(
-            ui,
-            rect(w - 320., 19., 111., 40.),
-            "Сохранить",
-            false,
-            !busy,
-        );
+        let mut save = button(ui, rect(w - 320., 19., 111., 40.), "Save", false, !busy);
         if !ui.is_enabled() {
             return;
         }
@@ -233,10 +230,10 @@ impl Studio {
         let mut recent = None;
         egui::Popup::menu(&menu).show(|ui| {
             for (name, shortcut, flag) in [
-                ("Новый", "Ctrl+N", &mut new),
-                ("Открыть…", "Ctrl+O", &mut open),
-                ("Сохранить", "Ctrl+S", &mut save),
-                ("Сохранить как…", "Ctrl+Shift+S", &mut copy),
+                ("New", "Ctrl+N", &mut new),
+                ("Open…", "Ctrl+O", &mut open),
+                ("Save", "Ctrl+S", &mut save),
+                ("Save as…", "Ctrl+Shift+S", &mut copy),
             ] {
                 if ui
                     .add(egui::Button::new(name).shortcut_text(shortcut))
@@ -257,7 +254,7 @@ impl Studio {
         } else if new {
             self.request(&ctx, Action::New);
         } else if open {
-            if let Some(p) = dialog().pick_file() {
+            if let Some(p) = dialog().set_title("Open project").pick_file() {
                 self.request(&ctx, Action::Open(p));
             }
         } else if copy || save {

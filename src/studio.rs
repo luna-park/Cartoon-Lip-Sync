@@ -87,7 +87,7 @@ fn decode_pcm(mut cmd: Command, analysis: bool, filtered: bool) -> Result<Vec<f3
         ("48000", "2")
     };
     let pcm = execute(cmd.args(["-ar", rate, "-ac", ch, "-f", "f32le", "-"]))?;
-    ensure!(!pcm.is_empty(), "В файле нет звука");
+    ensure!(!pcm.is_empty(), "The file contains no audio");
     Ok(pcm
         .as_chunks::<4>()
         .0
@@ -110,13 +110,13 @@ impl Clip {
         }
     }
     pub fn load(path: PathBuf, filtered: bool) -> Result<Self> {
-        ensure!(path.is_file(), "Аудиофайл не найден");
+        ensure!(path.is_file(), "Audio file not found");
         let mono = decode(&path, true, filtered)?;
         let neural::Analysis {
             poses,
             mouthpark,
             transitions,
-        } = neural::analyze(&mono).context("Ошибка анализа ONNX")?;
+        } = neural::analyze(&mono).context("ONNX analysis failed")?;
         let stereo = decode(&path, false, false)?;
         Ok(Self {
             path,
@@ -161,7 +161,7 @@ impl Clip {
         #[cfg(not(feature = "portable"))]
         ensure!(
             model.is_file(),
-            "Для определения речи нужна модель models/silero-vad-6.3-sequence.onnx"
+            "Speech detection requires models/silero-vad-6.3-sequence.onnx"
         );
         let samples = self.analysis_pcm(true)?;
         #[cfg(feature = "portable")]
@@ -171,12 +171,12 @@ impl Clip {
         );
         #[cfg(not(feature = "portable"))]
         let analysis = vad::predict(&model, &samples);
-        let scores = analysis.context("Не удалось определить речь через Silero VAD")?;
+        let scores = analysis.context("Silero VAD could not detect speech")?;
         let mut pauses = vad::pauses(&scores, false);
         let expected = (self.stereo.len() / 2).div_ceil(1536);
         ensure!(
             pauses.len().abs_diff(expected) <= 1,
-            "Длина анализа речи не совпадает с записью"
+            "The speech analysis length does not match the recording"
         );
         pauses.resize(expected, false);
         let _ = self.vad.set(pauses);
@@ -268,11 +268,11 @@ impl Clip {
     ) -> Result<()> {
         ensure!(
             !s.detect_speech || self.has_vad(),
-            "Не выполнено определение речи"
+            "Run speech detection before exporting"
         );
         ensure!(
             !out.try_exists()?,
-            "Файл уже существует. Выберите другое имя."
+            "The file already exists. Choose a different name."
         );
         ensure!(
             s.format == Format::Png
@@ -280,10 +280,10 @@ impl Clip {
                     .extension()
                     .and_then(|v| v.to_str())
                     .is_some_and(|ext| ext.eq_ignore_ascii_case(s.extension())),
-            "Ожидается расширение .{}",
+            "Expected the .{} file extension",
             s.extension()
         );
-        let parent = out.parent().context("Укажите файл")?;
+        let parent = out.parent().context("Choose an output file")?;
         fs::create_dir_all(parent)?;
         let stage = parent.join(format!(".cartoon-export-{}", std::process::id()));
         fs::create_dir(&stage)?;
@@ -414,14 +414,17 @@ pub fn generate(args: &[PathBuf]) -> Result<()> {
     };
     let sequence = options.iter().any(|o| o == Path::new("--png-sequence"));
     let format = Format::from_output(out, sequence)?;
-    ensure!(!out.try_exists()?, "Файл или папка уже существует");
+    ensure!(
+        !out.try_exists()?,
+        "A file or folder with this name already exists"
+    );
     if project::is_project(audio) {
         ensure!(
             options.iter().all(|o| o == Path::new("--png-sequence")),
-            "Для .cls используются настройки проекта. Допускается только --png-sequence"
+            "A .cls file uses the saved project settings. Only --png-sequence is allowed."
         );
         let p = project::Project::open(audio)?;
-        let clip = p.clip.context("В проекте нет аудио")?;
+        let clip = p.clip.context("This project contains no audio")?;
         return clip.export(
             out,
             Settings {
@@ -742,7 +745,7 @@ mod tests {
                 !generate(&args)
                     .unwrap_err()
                     .to_string()
-                    .contains("Аудиофайл")
+                    .contains("Audio file")
             );
         }
     }

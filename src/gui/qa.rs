@@ -237,3 +237,93 @@ fn toggle_speech_detection() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn english_controls_fit_the_minimum_window() {
+    let ctx = Context::default();
+    let mut app = Studio::default();
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut check = |app: &mut Studio, expected: &[&str]| {
+        let mut labels = std::collections::HashSet::new();
+        for _ in 0..3 {
+            let input = RawInput {
+                screen_rect: Some(rect(0., 0., 900., 740.)),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+            out.textures_delta.clear();
+            for s in &out.shapes {
+                if let egui::Shape::Text(t) = &s.shape {
+                    let text = t.galley.text();
+                    if expected.contains(&text) {
+                        assert_eq!(t.galley.rows.len(), 1, "wrapped: {text}");
+                        assert!(
+                            s.clip_rect
+                                .expand(1.)
+                                .contains_rect(Rect::from_min_size(t.pos, t.galley.size())),
+                            "clipped: {text}"
+                        );
+                        labels.insert(text.to_string());
+                    }
+                }
+            }
+        }
+        for &label in expected {
+            assert!(labels.contains(label), "missing: {label}");
+        }
+    };
+    check(
+        &mut app,
+        &[
+            "Untitled",
+            "Project ⏷",
+            "Save",
+            "Open audio",
+            "Settings",
+            "Mouth style",
+            "Enhanced articulation",
+            "Speech detection",
+            "Hide mouth during pauses",
+            "Export format",
+            "Drop media or a .cls file",
+            "Export video",
+            "Undo",
+            "Redo",
+        ],
+    );
+    app.install_clip(Some(Arc::new(Clip::test_clip())), 0.);
+    app.set_picture(
+        &ctx,
+        Picture::from_rgba(image::RgbaImage::new(8, 8)).unwrap(),
+    );
+    app.track.open = true;
+    app.settings.format = Format::Png;
+    check(
+        &mut app,
+        &[
+            "Layer",
+            "Image",
+            "Mouth",
+            "Hide image",
+            "Fit",
+            "Fill",
+            "Angle",
+            "Scale",
+            "Reset",
+            "Play",
+            "Go to start",
+            "Visemes",
+            "Close lips",
+            "Hide",
+            "Revert",
+            "Revert all",
+            "Fit all",
+            "Export PNG sequence",
+        ],
+    );
+    app.request(&ctx, Action::New);
+    check(
+        &mut app,
+        &["Save changes to this project?", "Don't save", "Cancel"],
+    );
+}

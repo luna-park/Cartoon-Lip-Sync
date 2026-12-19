@@ -25,7 +25,7 @@ impl Picture {
                 reader.format(),
                 Some(image::ImageFormat::Png | image::ImageFormat::Jpeg)
             ),
-            "Нужна картинка PNG или JPEG"
+            "Choose a PNG or JPEG image"
         );
         let mut decoder = reader.into_decoder()?;
         let (w, h) = decoder.dimensions();
@@ -36,15 +36,15 @@ impl Picture {
         Self::from_rgba(image.into_rgba8())
     }
     pub fn paste() -> Result<Self> {
-        let mut clip = arboard::Clipboard::new().context("Не удалось открыть буфер обмена")?;
+        let mut clip = arboard::Clipboard::new().context("Could not access the clipboard")?;
         if let Ok(data) = clip.get_image() {
             return Self::from_clipboard(data);
         }
         let files = clip
             .get()
             .file_list()
-            .context("Скопируйте изображение или файл PNG/JPEG")?;
-        let path = files.first().context("В буфере обмена нет картинки")?;
+            .context("Copy an image or a PNG or JPEG file to the clipboard")?;
+        let path = files.first().context("The clipboard contains no image")?;
         Self::open(path)
     }
     fn from_clipboard(data: arboard::ImageData<'_>) -> Result<Self> {
@@ -53,13 +53,13 @@ impl Picture {
         Self::check_size(w, h)?;
         Self::from_rgba(
             RgbaImage::from_raw(w, h, data.bytes.into_owned())
-                .context("Неверный размер картинки")?,
+                .context("Invalid image dimensions")?,
         )
     }
     fn check_size(w: u32, h: u32) -> Result<()> {
         ensure!(
             w > 0 && h > 0 && u64::from(w) * u64::from(h) <= 50_000_000,
-            "Нужна картинка размером до 50 Мп"
+            "Choose an image of up to 50 megapixels"
         );
         Ok(())
     }
@@ -79,9 +79,8 @@ impl Picture {
                 .resize(4096, 4096, image::imageops::FilterType::Triangle)
                 .into_rgba8();
         }
-        let size = IntSize::from_wh(image.width(), image.height()).context("Пустое изображение")?;
-        let pixels =
-            Pixmap::from_vec(image.into_raw(), size).context("Повреждённое изображение")?;
+        let size = IntSize::from_wh(image.width(), image.height()).context("The image is empty")?;
+        let pixels = Pixmap::from_vec(image.into_raw(), size).context("The image is damaged")?;
         Ok(Self {
             pixels: Arc::new(pixels),
             placement: Placement::default(),

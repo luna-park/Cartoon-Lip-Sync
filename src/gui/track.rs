@@ -272,7 +272,7 @@ impl Studio {
                     p.text(
                         r.center(),
                         Align2::CENTER_CENTER,
-                        "Скрыт",
+                        "Hidden",
                         FontId::proportional(12.),
                         MUTED,
                     );
@@ -315,7 +315,10 @@ impl Studio {
             );
             let response = ui
                 .interact(slot, ui.id().with(("pose", i)), Sense::click())
-                .on_hover_text(format!("{} · применить к выделению или кадру", NAMES[i]));
+                .on_hover_text(format!(
+                    "{} · Apply to the selection or current frame",
+                    NAMES[i]
+                ));
             let color = if response.hovered() {
                 WHITE
             } else if self.timeline[current] == Some(pose) {
@@ -343,16 +346,16 @@ impl Studio {
         }
         let y = area.bottom() + 5.;
         let x = area.left();
-        if button(ui, rect(x, y, 78., 28.), "Сомкнуть", false, active) {
+        if button(ui, rect(x, y, 78., 28.), "Close lips", false, active) {
             command = Some(Tool::Pose(Pose::Closed));
         }
-        if button(ui, rect(x + 83., y, 75., 28.), "Скрыть", false, active) {
+        if button(ui, rect(x + 83., y, 75., 28.), "Hide", false, active) {
             command = Some(Tool::Hide);
         }
         if button(
             ui,
             rect(x + 163., y, 64., 28.),
-            "Авто",
+            "Revert",
             false,
             active && !self.edits.is_empty(),
         ) {
@@ -361,7 +364,7 @@ impl Studio {
         if button(
             ui,
             rect(x + 232., y, 90., 28.),
-            "Авто всё",
+            "Revert all",
             false,
             active && !self.edits.is_empty(),
         ) {
@@ -383,7 +386,7 @@ impl Studio {
             ui.ctx().request_repaint();
         }
         let info = if range.len() == 1 {
-            format!("Кадр {}", range.start + 1)
+            format!("Frame {}", range.start + 1)
         } else {
             format!("{} - {}", range.start + 1, range.end)
         };
@@ -395,13 +398,16 @@ impl Studio {
                 y + 14.,
                 12.,
                 MUTED,
-                &format!("{:.2} с в окне", self.track.span / self.settings.fps as f64),
+                &format!(
+                    "{:.2} s visible",
+                    self.track.span / self.settings.fps as f64
+                ),
             );
         }
         if button(
             ui,
             rect(area.right() - 65., y, 65., 28.),
-            "Обзор",
+            "Fit all",
             false,
             active,
         ) {
@@ -458,7 +464,7 @@ impl Studio {
             let bar = rect(wave.left(), y + 52., wave.width(), 15.);
             let slider = ui
                 .interact(bar, ui.id().with("pose-overview"), Sense::click_and_drag())
-                .on_hover_text("Перейти к другой части записи");
+                .on_hover_text("Jump to another part of the recording");
             if active
                 && (slider.clicked() || slider.dragged())
                 && let Some(pt) = slider.interact_pointer_pos()
@@ -566,7 +572,7 @@ impl Studio {
         if button(
             ui,
             rect(276., y + 72., 88., 34.),
-            "Виземы",
+            "Visemes",
             open,
             active && n > 0,
         ) {
@@ -575,7 +581,7 @@ impl Studio {
             if !open {
                 self.track.span = total.min((wave.width() / 15.).floor() as f64);
                 self.track.reveal(self.current_frame(), n);
-                self.status = "Колесо - масштаб. Выдели участок или потяни границу.".into();
+                self.status = "Scroll to zoom. Drag to select frames or move a boundary.".into();
                 self.error = false;
             }
             ui.ctx().request_repaint();

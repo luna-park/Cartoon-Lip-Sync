@@ -123,7 +123,7 @@ impl Studio {
     }
     fn open(&mut self, path: PathBuf) {
         if is_project(&path) {
-            self.start("Открытие проекта…", move || {
+            self.start("Opening project…", move || {
                 let p = Project::open(&path)?;
                 Ok(Done::Opened(path, Box::new(p)))
             });
@@ -131,7 +131,7 @@ impl Studio {
         }
         let filter = self.filter;
         let vad = self.settings.detect_speech;
-        self.start("Анализ речи…", move || {
+        self.start("Analyzing speech…", move || {
             let clip = Clip::load(path, filter)?;
             if vad {
                 clip.prepare_vad()?;
@@ -156,10 +156,15 @@ impl Studio {
         let dialog = rfd::FileDialog::new();
         let dialog = if s.format == Format::Png {
             dialog
-                .set_title("Введите имя новой папки для последовательности PNG")
+                .set_title("Enter a new folder name for the PNG sequence")
                 .set_file_name(format!("{stem}-frames"))
         } else {
             dialog
+                .set_title(if s.format == Format::Dat {
+                    "Export DAT file"
+                } else {
+                    "Export video"
+                })
                 .add_filter(ext, &[ext])
                 .set_file_name(format!("{stem}-mouth.{ext}"))
         };
@@ -169,7 +174,7 @@ impl Studio {
             } else {
                 path
             };
-            self.start("Экспорт…", move || {
+            self.start("Exporting…", move || {
                 clip.export(&path, s, background.as_ref(), &edits)?;
                 Ok(Done::Saved(path))
             });
@@ -205,7 +210,7 @@ impl Studio {
         if let Some(rx) = &self.job {
             let result = match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return,
-                Err(_) => Err(anyhow::anyhow!("Обработка прервана")),
+                Err(_) => Err(anyhow::anyhow!("Processing interrupted")),
                 Ok(r) => r,
             };
             self.job = None;
@@ -215,21 +220,21 @@ impl Studio {
                     self.settings.detect_speech = true;
                     self.refresh_timeline(before.settings, false);
                     self.history.record(before, &self.snapshot());
-                    self.status = "Определение речи включено".into();
+                    self.status = "Speech detection enabled".into();
                 }
                 Ok(Done::Filtered(c)) => {
                     let before = self.snapshot();
                     let pos = self.position.min(c.duration());
                     self.install_clip(Some(Arc::new(c)), pos);
                     self.history.record(before, &self.snapshot());
-                    self.status = "Готово к просмотру".into();
+                    self.status = "Ready to play".into();
                 }
                 Ok(Done::Loaded(c)) => {
                     let before = self.snapshot();
                     self.edits = Edits::default();
                     self.install_clip(Some(Arc::new(c)), 0.);
                     self.history.record(before, &self.snapshot());
-                    self.status = "Готово к просмотру".into();
+                    self.status = "Ready to play".into();
                 }
                 Ok(Done::Opened(path, p)) => {
                     self.restore(ctx, Some(path), *p);
@@ -238,7 +243,7 @@ impl Studio {
                 Ok(Done::Written(path, p, next)) => {
                     self.saved = *p;
                     self.project_path = Some(path);
-                    self.status = "Проект сохранён".into();
+                    self.status = "Project saved".into();
                     self.remember_project();
                     if let Some(action) = next {
                         self.proceed(ctx, action);
@@ -249,7 +254,7 @@ impl Studio {
                     self.set_picture(ctx, p);
                     self.history.record(before, &self.snapshot());
                 }
-                Ok(Done::Saved(p)) => self.status = format!("Сохранено  {}", p.display()),
+                Ok(Done::Saved(p)) => self.status = format!("Saved to {}", p.display()),
                 Err(e) => {
                     self.error = true;
                     self.status = format!("{e:#}");
@@ -288,8 +293,8 @@ impl Studio {
         let w = 256.;
         ui.painter()
             .rect_filled(rect(x - 20., 80., w + 40., h - 104.), 14, PANEL);
-        label(ui, x, 110., 18., WHITE, "Настройки");
-        label(ui, x, 152., 14., MUTED, "Набор ртов");
+        label(ui, x, 110., 18., WHITE, "Settings");
+        label(ui, x, 152., 14., MUTED, "Mouth style");
         let previous = self.settings;
         for (name, style, left, width) in [
             ("Pop", Style::Pop, 0., 44.),
@@ -317,26 +322,26 @@ impl Studio {
             })
             .inner
         };
-        checkbox(208., &mut self.settings.enhanced, "Усиленная артикуляция").on_hover_text(
-            "Короткие смыкания губ при смене звука или спаде громкости внутри длинных поз etc",
+        checkbox(208., &mut self.settings.enhanced, "Enhanced articulation").on_hover_text(
+            "Add brief lip closures when the sound changes or volume dips during a long etc pose",
         );
         let hide = checkbox(
             233.,
             &mut self.settings.hide_silence,
-            "Скрывать рот в паузах",
+            "Hide mouth during pauses",
         );
         hide.on_hover_text(
-            "Скрывать рот на паузах от 150 мс и в паузах, найденных детектором речи. Фон остаётся.",
+            "Hide the mouth during quiet intervals of at least 150 ms and pauses found by speech detection. The background stays visible.",
         );
         let mut detect = self.settings.detect_speech;
-        let response = checkbox(258., &mut detect, "Определение речи");
-        let hint = "Silero VAD ищет паузы на шумном фоне. В них рот скрывается или закрывается. Ручные правки сохраняются.";
+        let response = checkbox(258., &mut detect, "Speech detection");
+        let hint = "Silero VAD detects pauses in noisy recordings. The mouth closes or disappears during pauses. Manual edits take priority.";
         if response.on_hover_text(hint).changed() && ready {
             if detect
                 && let Some(clip) = self.clip.clone()
                 && !clip.has_vad()
             {
-                self.start("Определение речи…", move || {
+                self.start("Detecting speech…", move || {
                     clip.prepare_vad()?;
                     Ok(Done::VadReady)
                 });
@@ -344,9 +349,9 @@ impl Studio {
                 self.settings.detect_speech = detect;
                 self.error = false;
                 self.status = if detect {
-                    "Определение речи включено"
+                    "Speech detection enabled"
                 } else {
-                    "Определение речи выключено"
+                    "Speech detection disabled"
                 }
                 .into();
             }
@@ -355,9 +360,9 @@ impl Studio {
             ui,
             rect(x, 285., w, 29.),
             if self.filter {
-                "Срез НЧ 120 Гц   •   вкл"
+                "120 Hz high-pass filter   •   On"
             } else {
-                "Срез НЧ 120 Гц   •   выкл"
+                "120 Hz high-pass filter   •   Off"
             },
             self.filter,
             ready,
@@ -365,14 +370,14 @@ impl Studio {
             let filter = !self.filter;
             if let Some(c) = &self.clip {
                 let clip = c.clone();
-                self.start("Анализ речи…", move || {
+                self.start("Analyzing speech…", move || {
                     Ok(Done::Filtered(clip.reanalyze(filter)?))
                 });
             } else {
                 self.filter = filter;
             }
         }
-        label(ui, x, 327., 14., MUTED, "Разрешение");
+        label(ui, x, 327., 14., MUTED, "Resolution");
         for (i, (width, height)) in [(1280, 720), (1920, 1080), (1080, 1080), (720, 1280)]
             .into_iter()
             .enumerate()
@@ -393,7 +398,7 @@ impl Studio {
                 self.settings.height = height;
             }
         }
-        label(ui, x, 449., 14., MUTED, "Кадров в секунду");
+        label(ui, x, 449., 14., MUTED, "Frames per second");
         for (i, fps) in [24, 25, 30, 60].into_iter().enumerate() {
             if button(
                 ui,
@@ -409,7 +414,7 @@ impl Studio {
             self.track.reset();
         }
         self.refresh_timeline(previous, false);
-        label(ui, x, 533., 14., MUTED, "Формат и фон");
+        label(ui, x, 533., 14., MUTED, "Export format");
         let [red, green, blue] = self.settings.color;
         if self.settings.format == Format::Mp4 {
             label(
@@ -424,30 +429,35 @@ impl Studio {
         label(ui, x + 205., 533., 13., MUTED, "Ctrl+V");
         let mut left = x;
         for (format, name, width, hint) in [
-            (Format::Mp4, "MP4", 45., "H.264 и AAC, цветной фон"),
+            (
+                Format::Mp4,
+                "MP4",
+                45.,
+                "H.264 video with AAC audio and a solid background color",
+            ),
             (
                 Format::Mov,
                 "MOV",
                 46.,
-                "ProRes 4444 с прозрачностью и звуком",
+                "ProRes 4444 video with transparency and audio",
             ),
             (
                 Format::Webm,
                 "WebM",
                 59.,
-                "VP9 с прозрачностью и звуком Opus",
+                "VP9 video with transparency and Opus audio",
             ),
             (
                 Format::Png,
                 "PNG",
                 46.,
-                "Новая папка с кадрами RGBA без звука",
+                "Save RGBA frames in a new folder without audio",
             ),
             (
                 Format::Dat,
                 "DAT",
                 44.,
-                "MohoSwitch1, только позы. Скрытый рот записывается как rest",
+                "MohoSwitch1 pose keys only. Hidden frames use the rest pose.",
             ),
         ] {
             let slot = rect(left, 550., width, 34.);
@@ -463,9 +473,9 @@ impl Studio {
             ui,
             rect(x, h - 90., w, 46.),
             match self.settings.format {
-                Format::Png => "Экспорт кадров PNG",
-                Format::Dat => "Экспорт поз DAT",
-                _ => "Экспорт видео",
+                Format::Png => "Export PNG sequence",
+                Format::Dat => "Export DAT file",
+                _ => "Export video",
             },
             true,
             self.clip.is_some() && self.job.is_none(),
@@ -556,22 +566,18 @@ impl Studio {
             button(
                 ui,
                 rect(42., y + 72., 108., 34.),
-                if self.sink.is_some() {
-                    "Пауза"
-                } else {
-                    "Пуск"
-                },
+                if self.sink.is_some() { "Pause" } else { "Play" },
                 true,
                 active,
             ) || (active && ui.is_enabled() && ui.input(|i| i.key_pressed(egui::Key::Space)));
         if toggle && let Err(e) = self.play() {
-            self.status = format!("Ошибка звука: {e}");
+            self.status = format!("Audio error: {e}");
             self.error = true;
         }
         if button(
             ui,
             rect(160., y + 72., 106., 34.),
-            "В начало",
+            "Go to start",
             false,
             active,
         ) {
@@ -617,11 +623,12 @@ impl eframe::App for Studio {
         if button(
             ui,
             rect(w - 199., 19., 175., 40.),
-            "Открыть аудио",
+            "Open audio",
             false,
             self.job.is_none(),
         ) && let Some(p) = rfd::FileDialog::new()
-            .add_filter("Аудио", &["wav", "ogg", "mp3", "flac", "m4a"])
+            .set_title("Open audio")
+            .add_filter("Audio", &["wav", "ogg", "mp3", "flac", "m4a"])
             .pick_file()
         {
             if is_project(&p) {
@@ -658,7 +665,7 @@ impl eframe::App for Studio {
                     .to_string_lossy()
                     .to_string()
             })
-            .unwrap_or_else(|| "Аудио, картинка или .cls".into());
+            .unwrap_or_else(|| "Drop media or a .cls file".into());
         ui.painter()
             .with_clip_rect(rect(264., 12., w - 454., 52.))
             .text(

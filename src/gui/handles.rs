@@ -199,7 +199,7 @@ pub(super) fn toolbar(ui: &mut Ui, area: Rect, p: &mut Placement) {
             &mut p.x,
             0.0..=100.0,
             "%",
-            "Центр по горизонтали от левого края",
+            "Horizontal position of the center, measured from the left edge",
         ),
         (
             "Y",
@@ -207,23 +207,23 @@ pub(super) fn toolbar(ui: &mut Ui, area: Rect, p: &mut Placement) {
             &mut p.y,
             0.0..=100.0,
             "%",
-            "Центр по вертикали от верхнего края",
+            "Vertical position of the center, measured from the top edge",
         ),
         (
-            "Размер",
+            "Scale",
             59.,
             &mut p.scale,
             Placement::MIN..=Placement::MAX,
             "%",
-            "Потяните за угол рамки для изменения размера",
+            "Drag a corner handle to resize the layer",
         ),
         (
-            "Угол",
+            "Angle",
             40.,
             &mut p.angle,
             -180.0..=180.0,
             "°",
-            "Потяните за круг над рамкой для поворота",
+            "Drag the round handle above the layer to rotate it",
         ),
     ] {
         label(ui, x, y, 14., MUTED, name);
@@ -244,7 +244,7 @@ pub(super) fn toolbar(ui: &mut Ui, area: Rect, p: &mut Placement) {
     if button(
         ui,
         rect(area.right() - 84., y - 14., 74., 28.),
-        "Сброс",
+        "Reset",
         false,
         true,
     ) {

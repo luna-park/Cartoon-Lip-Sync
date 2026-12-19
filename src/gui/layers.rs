@@ -82,7 +82,8 @@ impl Studio {
         let (w, h) = picture.dimensions();
         self.photo = Some(Photo::new(ctx, picture));
         self.select_layer(Layer::Background);
-        self.status = format!("Фон {w} × {h}. Для перемещения выбери слой над кадром.");
+        self.status =
+            format!("Image size: {w} × {h}. Select a layer above the preview to move it.");
         self.error = false;
     }
     fn select_layer(&mut self, layer: Layer) {
@@ -95,7 +96,7 @@ impl Studio {
         }
     }
     pub(super) fn load_picture(&mut self, path: Option<PathBuf>) {
-        self.start("Загрузка картинки…", move || {
+        self.start("Loading image…", move || {
             let photo = match path {
                 Some(p) => Picture::open(&p)?,
                 None => Picture::paste()?,
@@ -106,16 +107,16 @@ impl Studio {
     pub(super) fn picture_buttons(&mut self, ui: &mut Ui, x: f32) {
         let ready = self.job.is_none();
         if self.settings.format == super::Format::Dat {
-            label(ui, x, 611., 14., MUTED, "Текст");
+            label(ui, x, 611., 14., MUTED, "Text");
         } else if self.settings.format.alpha() {
-            label(ui, x, 611., 14., MUTED, "Альфа");
+            label(ui, x, 611., 14., MUTED, "Alpha");
         } else {
             ui.scope_builder(
                 egui::UiBuilder::new().max_rect(rect(x, 598., 50., 26.)),
                 |ui| {
                     ui.spacing_mut().interact_size = vec2(48., 26.);
                     ui.color_edit_button_srgb(&mut self.settings.color)
-                        .on_hover_text("Цвет фона под картинкой");
+                        .on_hover_text("Background color behind the image");
                 },
             );
         }
@@ -123,19 +124,20 @@ impl Studio {
             ui,
             rect(x + 54., 595., 97., 32.),
             if self.photo.is_some() {
-                "Заменить"
+                "Replace"
             } else {
-                "+ Картинка"
+                "+ Image"
             },
             false,
             ready,
         ) && let Some(path) = rfd::FileDialog::new()
-            .add_filter("Картинка", &["png", "jpg", "jpeg"])
+            .set_title("Open image")
+            .add_filter("Image", &["png", "jpg", "jpeg"])
             .pick_file()
         {
             self.load_picture(Some(path));
         }
-        let paste = button(ui, rect(x + 157., 595., 99., 32.), "Вставить", false, ready);
+        let paste = button(ui, rect(x + 157., 595., 99., 32.), "Paste", false, ready);
         if ui.is_enabled() && self.job.is_none() && (paste || paste_requested(ui.ctx())) {
             self.load_picture(None);
         }
@@ -154,11 +156,11 @@ impl Studio {
         let y = r.min.y + 5.;
         let x = r.left() + 8.;
         let end = r.right() - 8.;
-        label(ui, x, y + 14., 14., MUTED, "Слой");
+        label(ui, x, y + 14., 14., MUTED, "Layer");
         if button(
             ui,
             rect(x + 44., y, 61., 28.),
-            "Рот",
+            "Mouth",
             self.layer == Layer::Mouth,
             true,
         ) {
@@ -167,7 +169,7 @@ impl Studio {
         if button(
             ui,
             rect(x + 111., y, 61., 28.),
-            "Фон",
+            "Image",
             self.layer == Layer::Background,
             true,
         ) {
@@ -176,8 +178,8 @@ impl Studio {
         let Some(photo) = &mut self.photo else { return };
         let editing = self.layer == Layer::Background;
         for (name, fit, offset, width) in [
-            ("Вписать", Fit::Contain, 333., 83.),
-            ("Заполнить", Fit::Cover, 244., 100.),
+            ("Fit", Fit::Contain, 333., 83.),
+            ("Fill", Fit::Cover, 244., 100.),
         ] {
             if button(
                 ui,
@@ -194,9 +196,9 @@ impl Studio {
             ui,
             rect(end - 138., y, 96., 28.),
             if photo.visible {
-                "Скрыть фон"
+                "Hide image"
             } else {
-                "Вернуть фон"
+                "Show image"
             },
             false,
             true,
@@ -214,12 +216,12 @@ impl Studio {
                     .corner_radius(8)
                     .fill(super::BUTTON),
             )
-            .on_hover_text("Удалить картинку из проекта")
+            .on_hover_text("Remove the image from the project")
             .clicked()
         {
             self.photo = None;
             self.select_layer(Layer::Mouth);
-            self.status = "Картинка удалена".into();
+            self.status = "Image removed".into();
         }
     }
 }
@@ -258,7 +260,7 @@ mod tests {
         assert!(app.visible_photo().is_some());
         let (tx, rx) = std::sync::mpsc::channel();
         app.job = Some(rx);
-        tx.send(Err(anyhow::anyhow!("Пустой буфер"))).unwrap();
+        tx.send(Err(anyhow::anyhow!("Clipboard is empty"))).unwrap();
         app.tick(&ctx);
         assert!(app.error && app.visible_photo().unwrap().picture.fit == Fit::Cover);
         app.set_picture(&ctx, pic);

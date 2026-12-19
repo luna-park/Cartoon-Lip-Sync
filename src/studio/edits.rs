@@ -27,7 +27,7 @@ impl Edits {
                     && s.start < s.end
                     && s.end <= samples as u64
                     && usize::from(s.pose) <= POSES.len(),
-                "Некорректная ручная разметка"
+                "Invalid manual viseme edits"
             );
             last = s.end;
         }

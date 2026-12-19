@@ -92,15 +92,15 @@ impl Studio {
             && let Err(e) = self.recent.remember(path)
         {
             self.status
-                .push_str(&format!(". Список недавних не сохранён: {e}"));
+                .push_str(&format!(". Could not save recent projects: {e}"));
         }
     }
 
     pub(super) fn recent_menu(&mut self, ui: &mut Ui) -> Option<PathBuf> {
         let mut selected = None;
-        ui.menu_button("Недавние проекты", |ui| {
+        ui.menu_button("Recent projects", |ui| {
             if self.recent.entries.is_empty() {
-                ui.weak("Список пуст");
+                ui.weak("No recent projects");
                 return;
             }
             ui.set_max_width(320.);
@@ -127,12 +127,12 @@ impl Studio {
             }
             ui.separator();
             if ui
-                .button("Очистить список")
-                .on_hover_text("Файлы проектов останутся на диске")
+                .button("Clear list")
+                .on_hover_text("Keep all project files on disk")
                 .clicked()
             {
                 if let Err(e) = self.recent.clear() {
-                    self.status = format!("Не удалось сохранить список: {e}");
+                    self.status = format!("Could not save recent projects: {e}");
                     self.error = true;
                 }
                 ui.close();
@@ -186,7 +186,7 @@ mod tests {
         };
         let menu = pos2(735., 38.);
         drag(&ctx, &mut app, menu, menu);
-        let at = find(&mut app, "Недавние проекты");
+        let at = find(&mut app, "Recent projects");
         drag(&ctx, &mut app, at, at);
         let at = find(&mut app, "1  example.cls");
         drag(&ctx, &mut app, at, at);

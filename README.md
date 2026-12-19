@@ -6,7 +6,7 @@
 
 <p align="center">
   Turn a voice recording into a talking character on Windows.<br>
-  <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
+  <a href="https://github.com/luna-park/Cartoon-Lip-Sync/releases/tag/v0.5.1">Download v0.5.1 for Windows x64</a> · <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
 </p>
 
 <p align="center">
@@ -16,20 +16,20 @@
 
 Cartoon Lip Sync picks mouth shapes from audio and lets you adjust the timing frame by frame. Add a picture, move the mouth into place and preview the animation with sound. Processing runs locally. No account, transcript or language selection is required.
 
-The editor interface is in Russian. This page includes the button labels you need to get started.
+Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releases/download/v0.5.1/CartoonLipSync-0.5.1-win64.zip), extract the whole folder, then run `CartoonLipSync.exe`. No installation or first-run download is required. The interface is in English. A [Russian guide](README.ru.md) is also available.
 
 ## Make your first clip
 
-1. Open a recording with **Открыть аудио** or drop a WAV, MP3, OGG, FLAC or M4A file onto the window. Press **Space** to play or pause.
-2. Add a background with **+ Картинка**, or paste a picture with **Ctrl+V**. Select **Рот** (mouth) or **Фон** (background). Drag the layer to move it, a corner to scale it, or the round handle to rotate it.
-3. Choose Cutout, Pop, Ink or MouthPark. Open **Виземы** to edit the mouth shapes. Select a block and pick a replacement, or drag a boundary to adjust timing. Use the arrow keys to step through frames and **Ctrl+Z** to undo.
+1. Open a recording with **Open audio** or drop a WAV, MP3, OGG, FLAC or M4A file onto the window. Press **Space** to play or pause.
+2. Add a background with **+ Image**, or paste a picture with **Ctrl+V**. Select **Mouth** or **Image**. Drag the layer to move it, a corner to scale it, or the round handle to rotate it.
+3. Choose Cutout, Pop, Ink or MouthPark. Open **Visemes** to edit the mouth shapes. Select a block and pick a replacement, or drag a boundary to adjust timing. Use the arrow keys to step through frames and **Ctrl+Z** to undo.
 4. Save the editable scene with **Ctrl+S**. Choose an output format and click the export button to render it.
 
 ![Cartoon Lip Sync editor with the kitten project open](docs/images/editor.png)
 
 A `.cls` project contains the audio, picture, analysis, layer settings and manual edits. **Hidden pictures and the entire recording are still in the file.** Share an exported clip if you only want to share the result.
 
-The optional **Определение речи** switch uses Silero VAD to suppress mouth movement during pauses. **Скрывать рот в паузах** hides the mouth instead of drawing a closed pose. Music, tones and very quiet speech can affect the result. Manual edits take priority.
+The optional **Speech detection** switch uses Silero VAD to suppress mouth movement during pauses. **Hide mouth during pauses** hides the mouth instead of drawing a closed pose. Music, tones and very quiet speech can affect the result. Manual edits take priority.
 
 ## Export
 
