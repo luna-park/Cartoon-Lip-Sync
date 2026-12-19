@@ -1,0 +1,749 @@
+pub mod edits;
+mod output;
+#[cfg(test)]
+mod quality;
+mod vad;
+pub use output::Format;
+pub mod project;
+use crate::{
+    Pose, Stage,
+    art::{self, Style},
+    execute, neural,
+    picture::Picture,
+    placement::Placement,
+};
+use anyhow::{Context, Result, bail, ensure};
+use edits::Edits;
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Clone, Copy)]
+pub struct Settings {
+    pub style: Style,
+    pub placement: Placement,
+    pub width: u32,
+    pub height: u32,
+    pub fps: usize,
+    pub color: [u8; 3],
+    #[serde(flatten)]
+    pub format: Format,
+    pub enhanced: bool,
+    pub hide_silence: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub detect_speech: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            style: Style::default(),
+            placement: Placement::default(),
+            width: 1280,
+            height: 720,
+            fps: 24,
+            color: [0, 255, 0],
+            format: Format::Mp4,
+            enhanced: false,
+            hide_silence: true,
+            detect_speech: false,
+        }
+    }
+}
+impl Settings {
+    pub fn extension(self) -> &'static str {
+        self.format.extension()
+    }
+    pub fn background(self) -> Option<[u8; 3]> {
+        (!self.format.alpha()).then_some(self.color)
+    }
+}
+
+pub struct Clip {
+    pub path: PathBuf,
+    pub stereo: Vec<f32>,
+    poses: Vec<Pose>,
+    mouthpark: Vec<Pose>,
+    transitions: Vec<usize>,
+    pub filtered: bool,
+    vad: std::sync::OnceLock<Vec<bool>>,
+}
+fn decode(path: &Path, analysis: bool, filtered: bool) -> Result<Vec<f32>> {
+    let mut cmd = crate::ffmpeg()?;
+    cmd.args(["-nostdin", "-v", "error", "-xerror", "-i"])
+        .arg(path)
+        .args(["-map", "0:a:0"]);
+    decode_pcm(cmd, analysis, filtered)
+}
+fn decode_pcm(mut cmd: Command, analysis: bool, filtered: bool) -> Result<Vec<f32>> {
+    if filtered {
+        cmd.args(["-af", "highpass=f=120:p=2"]);
+    }
+    let (rate, ch) = if analysis {
+        ("16000", "1")
+    } else {
+        ("48000", "2")
+    };
+    let pcm = execute(cmd.args(["-ar", rate, "-ac", ch, "-f", "f32le", "-"]))?;
+    ensure!(!pcm.is_empty(), "В файле нет звука");
+    Ok(pcm
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect())
+}
+
+impl Clip {
+    #[cfg(test)]
+    pub fn test_clip() -> Self {
+        Self {
+            path: PathBuf::new(),
+            stereo: vec![0.; 96000],
+            poses: vec![Pose::Rest; 50],
+            mouthpark: vec![Pose::Rest; 50],
+            transitions: vec![],
+            filtered: false,
+            vad: Default::default(),
+        }
+    }
+    pub fn load(path: PathBuf, filtered: bool) -> Result<Self> {
+        ensure!(path.is_file(), "Аудиофайл не найден");
+        let mono = decode(&path, true, filtered)?;
+        let neural::Analysis {
+            poses,
+            mouthpark,
+            transitions,
+        } = neural::analyze(&mono).context("Ошибка анализа ONNX")?;
+        let stereo = decode(&path, false, false)?;
+        Ok(Self {
+            path,
+            stereo,
+            poses,
+            mouthpark,
+            transitions,
+            filtered,
+            vad: Default::default(),
+        })
+    }
+    fn write_pcm(&self, out: &mut impl Write) -> Result<()> {
+        for chunk in self.stereo.chunks(65536) {
+            let bytes: Vec<_> = chunk.iter().flat_map(|x| x.to_le_bytes()).collect();
+            out.write_all(&bytes)?;
+        }
+        Ok(())
+    }
+
+    fn analysis_pcm(&self, filtered: bool) -> Result<Vec<f32>> {
+        // A portable project can outlive the source file. Never reopen an embedded name.
+        let mut pcm = tempfile::NamedTempFile::new()?;
+        self.write_pcm(&mut pcm)?;
+        let mut cmd = crate::ffmpeg()?;
+        cmd.args([
+            "-nostdin", "-v", "error", "-f", "f32le", "-ar", "48000", "-ac", "2", "-i",
+        ])
+        .arg(pcm.path());
+        decode_pcm(cmd, true, filtered)
+    }
+
+    pub fn has_vad(&self) -> bool {
+        self.vad.get().is_some()
+    }
+
+    pub fn prepare_vad(&self) -> Result<()> {
+        if self.has_vad() {
+            return Ok(());
+        }
+        #[cfg(not(feature = "portable"))]
+        let model = neural::model_path("silero-vad-6.3-sequence.onnx")?;
+        #[cfg(not(feature = "portable"))]
+        ensure!(
+            model.is_file(),
+            "Для определения речи нужна модель models/silero-vad-6.3-sequence.onnx"
+        );
+        let samples = self.analysis_pcm(true)?;
+        #[cfg(feature = "portable")]
+        let analysis = vad::predict_bytes(
+            include_bytes!("../models/silero-vad-6.3-sequence.onnx"),
+            &samples,
+        );
+        #[cfg(not(feature = "portable"))]
+        let analysis = vad::predict(&model, &samples);
+        let scores = analysis.context("Не удалось определить речь через Silero VAD")?;
+        let mut pauses = vad::pauses(&scores, false);
+        let expected = (self.stereo.len() / 2).div_ceil(1536);
+        ensure!(
+            pauses.len().abs_diff(expected) <= 1,
+            "Длина анализа речи не совпадает с записью"
+        );
+        pauses.resize(expected, false);
+        let _ = self.vad.set(pauses);
+        Ok(())
+    }
+
+    pub fn reanalyze(&self, filtered: bool) -> Result<Self> {
+        let mono = self.analysis_pcm(filtered)?;
+        let neural::Analysis {
+            poses,
+            mouthpark,
+            transitions,
+        } = neural::analyze(&mono)?;
+        Ok(Self {
+            path: self.path.clone(),
+            stereo: self.stereo.clone(),
+            vad: self.vad.clone(),
+            poses,
+            mouthpark,
+            transitions,
+            filtered,
+        })
+    }
+
+    pub fn duration(&self) -> f64 {
+        self.stereo.len() as f64 / 96000.
+    }
+    pub fn frames(&self, fps: usize) -> usize {
+        (self.stereo.len() * fps).div_ceil(96000)
+    }
+    fn pose(&self, frame: usize, fps: usize, style: Style) -> Pose {
+        if frame == 0 {
+            return Pose::Rest;
+        }
+        let poses = if style.uses_refined_poses() {
+            &self.mouthpark
+        } else {
+            &self.poses
+        };
+        poses[((2 * frame + 1) * 50 / (2 * fps)).min(poses.len() - 1)]
+    }
+    pub fn timeline(&self, settings: Settings) -> Vec<Option<Pose>> {
+        let fps = settings.fps;
+        let mut frames: Vec<_> = (0..self.frames(fps))
+            .map(|i| self.pose(i, fps, settings.style))
+            .collect();
+        if settings.enhanced {
+            // Detect runs before splitting B into consonant-specific drawings.
+            if settings.style.uses_refined_poses() {
+                let mut base: Vec<_> = (0..frames.len())
+                    .map(|i| self.pose(i, fps, Style::Pop))
+                    .collect();
+                crate::articulation::enhance(&mut base, &self.stereo, fps, &self.transitions);
+                for (pose, enhanced) in frames.iter_mut().zip(base) {
+                    if enhanced == Pose::Closed {
+                        *pose = Pose::Closed;
+                    }
+                }
+            } else {
+                crate::articulation::enhance(&mut frames, &self.stereo, fps, &self.transitions);
+            }
+        }
+        let mut frames: Vec<_> = frames.into_iter().map(Some).collect();
+        crate::articulation::apply_silence(&mut frames, &self.stereo, fps, settings.hide_silence);
+        if settings.detect_speech
+            && let Some(silent) = self.vad.get()
+        {
+            for (i, p) in frames.iter_mut().enumerate() {
+                if vad::in_pause(silent, i, fps) {
+                    *p = (!settings.hide_silence).then_some(Pose::Rest);
+                }
+            }
+        }
+        frames
+    }
+
+    pub fn edited_timeline(&self, s: Settings, edits: &Edits) -> Vec<Option<Pose>> {
+        let mut frames = self.timeline(s);
+        edits.apply(&mut frames, s.fps, self.stereo.len() / 2);
+        frames
+    }
+
+    pub fn export(
+        &self,
+        out: &Path,
+        s: Settings,
+        picture: Option<&Picture>,
+        edits: &Edits,
+    ) -> Result<()> {
+        ensure!(
+            !s.detect_speech || self.has_vad(),
+            "Не выполнено определение речи"
+        );
+        ensure!(
+            !out.try_exists()?,
+            "Файл уже существует. Выберите другое имя."
+        );
+        ensure!(
+            s.format == Format::Png
+                || out
+                    .extension()
+                    .and_then(|v| v.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case(s.extension())),
+            "Ожидается расширение .{}",
+            s.extension()
+        );
+        let parent = out.parent().context("Укажите файл")?;
+        fs::create_dir_all(parent)?;
+        let stage = parent.join(format!(".cartoon-export-{}", std::process::id()));
+        fs::create_dir(&stage)?;
+        let stage = Stage(stage);
+        let temp = stage.0.join(format!("clip.{}", s.extension()));
+        let frames = self.edited_timeline(s, edits);
+        if s.format == Format::Dat {
+            output::write_dat(std::io::BufWriter::new(fs::File::create(&temp)?), &frames)?;
+            fs::rename(temp, out)?;
+            return Ok(());
+        }
+        // Compose once per export. Each cached pose starts with the same premultiplied background.
+        let base = if let Some(picture) = picture {
+            picture.render(s.width, s.height, s.background())
+        } else {
+            art::canvas(s.width, s.height, s.background())
+        };
+        if s.format == Format::Png {
+            output::write_sequence(&temp, s, base, &frames)?;
+            fs::rename(temp, out)?;
+            return Ok(());
+        }
+        let sound = stage.0.join("preview.f32");
+        self.write_pcm(&mut fs::File::create(&sound)?)?;
+        let log = stage.0.join("encoder.log");
+        let mut cmd = crate::ffmpeg()?;
+        cmd.args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-s",
+            &format!("{}x{}", s.width, s.height),
+            "-framerate",
+            &s.fps.to_string(),
+            "-i",
+            "pipe:0",
+            "-f",
+            "f32le",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-i",
+        ])
+        .arg(sound);
+        if s.format == Format::Webm {
+            cmd.args([
+                "-c:v",
+                "libvpx-vp9",
+                "-pix_fmt",
+                "yuva420p",
+                "-auto-alt-ref",
+                "0",
+                "-row-mt",
+                "1",
+                "-cpu-used",
+                "4",
+                "-crf",
+                "20",
+                "-b:v",
+                "0",
+                "-c:a",
+                "libopus",
+                "-b:a",
+                "160k",
+            ]);
+        } else if s.format == Format::Mov {
+            cmd.args([
+                "-c:v",
+                "prores_ks",
+                "-profile:v",
+                "4",
+                "-pix_fmt",
+                "yuva444p10le",
+                "-alpha_bits",
+                "16",
+                "-c:a",
+                "pcm_s16le",
+            ]);
+        } else {
+            cmd.args([
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "16",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
+            ]);
+        }
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000);
+        let mut ff = cmd
+            .arg(&temp)
+            .stdin(Stdio::piped())
+            .stderr(fs::File::create(&log)?)
+            .spawn()?;
+        let mut pipe = ff.stdin.take().unwrap();
+        let mut cache = std::collections::HashMap::new();
+        let written = frames.into_iter().try_for_each(|p| {
+            let frame = cache.entry(p).or_insert_with(|| {
+                art::draw_on(p, s.style, base.clone(), s.placement, s.format.alpha())
+            });
+            pipe.write_all(frame)
+        });
+        drop(pipe);
+        ensure!(ff.wait()?.success(), "FFmpeg: {}", fs::read_to_string(log)?);
+        written?;
+        fs::rename(temp, out)?;
+        Ok(())
+    }
+}
+
+pub fn generate(args: &[PathBuf]) -> Result<()> {
+    let [audio, out, options @ ..] = args else {
+        bail!("{}", crate::USAGE)
+    };
+    let sequence = options.iter().any(|o| o == Path::new("--png-sequence"));
+    let format = Format::from_output(out, sequence)?;
+    ensure!(!out.try_exists()?, "Файл или папка уже существует");
+    if project::is_project(audio) {
+        ensure!(
+            options.iter().all(|o| o == Path::new("--png-sequence")),
+            "Для .cls используются настройки проекта. Допускается только --png-sequence"
+        );
+        let p = project::Project::open(audio)?;
+        let clip = p.clip.context("В проекте нет аудио")?;
+        return clip.export(
+            out,
+            Settings {
+                format,
+                ..p.settings
+            },
+            p.photo.as_ref().filter(|_| p.visible),
+            &p.edits,
+        );
+    }
+    let mut s = Settings {
+        hide_silence: false, // CLI keeps --hide-silence opt-in.
+        format,
+        ..Default::default()
+    };
+    let mut filter = false;
+    for opt in options {
+        let flag = opt.to_str().context("invalid option")?;
+        match flag {
+            "--png-sequence" => {}
+            "--pop" => s.style = Style::Pop,
+            "--ink" => s.style = Style::Ink,
+            "--mouthpark" => s.style = Style::MouthPark,
+            "--cutout" => s.style = Style::Cutout,
+            "--filter" => filter = true,
+            "--vad" => s.detect_speech = true,
+            "--enhance" => s.enhanced = true,
+            "--hide-silence" => s.hide_silence = true,
+            _ if flag.starts_with("--fps=") => {
+                s.fps = flag[6..].parse()?;
+                ensure!((1..=60).contains(&s.fps), "fps 1..60");
+            }
+            _ if flag.starts_with("--size=") => {
+                let (w, h) = flag[7..].split_once('x').context("size WIDTHxHEIGHT")?;
+                s.width = w.parse()?;
+                s.height = h.parse()?;
+                ensure!(
+                    [s.width, s.height]
+                        .into_iter()
+                        .all(|v| (64..=1920).contains(&v) && v % 2 == 0),
+                    "even size 64..1920"
+                );
+            }
+            _ if flag.starts_with("--color=") => {
+                let hex = &flag[8..];
+                ensure!(
+                    hex.len() == 6 && hex.bytes().all(|x| x.is_ascii_hexdigit()),
+                    "color RRGGBB"
+                );
+                s.color = [
+                    u8::from_str_radix(&hex[..2], 16)?,
+                    u8::from_str_radix(&hex[2..4], 16)?,
+                    u8::from_str_radix(&hex[4..], 16)?,
+                ];
+            }
+            _ => bail!("unknown option {flag}\n{}", crate::USAGE),
+        }
+    }
+    let clip = Clip::load(audio.clone(), filter)?;
+    if s.detect_speech {
+        clip.prepare_vad()?;
+    }
+    clip.export(out, s, None, &Edits::default())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn speech_mask_respects_manual_frames_fps_and_hide() {
+        let mut clip = Clip::test_clip();
+        clip.stereo.fill(0.25);
+        clip.mouthpark.fill(Pose::Open);
+        let mut windows = vec![false; 32];
+        windows[8..16].fill(true);
+        clip.vad.set(windows).unwrap();
+        let mut edits = Edits::default();
+        edits.assign(8..10, 24, 48000, Some(Some(Pose::O)));
+        for fps in [24, 25, 30, 60] {
+            let mut settings = Settings {
+                fps,
+                ..Default::default()
+            };
+            let base = clip.timeline(settings);
+            settings.detect_speech = true;
+            let masked = clip.timeline(settings);
+            settings.hide_silence = false;
+            let closed = clip.timeline(settings);
+            let manual = clip.edited_timeline(settings, &edits);
+            for i in 0..fps {
+                let time = (i as f64 + 0.5) / fps as f64;
+                let pause = (0.256..0.512).contains(&time);
+                assert_eq!(masked[i], if pause { None } else { base[i] });
+                assert_eq!(closed[i], if pause { Some(Pose::Rest) } else { base[i] });
+                assert_eq!(
+                    manual[i],
+                    if (8. / 24.0..10. / 24.0).contains(&time) {
+                        Some(Pose::O)
+                    } else {
+                        closed[i]
+                    }
+                );
+            }
+        }
+    }
+    #[test]
+    fn frame_centres_and_last_partial_frame() {
+        let clip = Clip {
+            path: PathBuf::new(),
+            stereo: vec![0.; 96002],
+            transitions: vec![],
+            mouthpark: vec![Pose::Rest; 51],
+            poses: (0..51).map(|i| crate::SHAPES[i % 9]).collect(),
+            filtered: false,
+            vad: Default::default(),
+        };
+        for fps in [24, 25, 30, 60] {
+            assert_eq!(clip.frames(fps), fps + 1);
+            assert_eq!(clip.pose(fps, fps, Style::Pop), crate::SHAPES[50 % 9]);
+        }
+        assert_eq!(clip.pose(1, 24, Style::Pop), Pose::E);
+        assert_eq!(clip.pose(1, 60, Style::Pop), Pose::Closed);
+    }
+
+    #[test]
+    fn neutral_start_preserves_the_next_pose() {
+        let mut clip = Clip::test_clip();
+        clip.poses.fill(Pose::Open);
+        for fps in [24, 25, 30, 60] {
+            assert_eq!(clip.pose(0, fps, Style::Pop), Pose::Rest);
+            assert_eq!(clip.pose(1, fps, Style::Pop), Pose::Open);
+        }
+    }
+    #[test]
+    fn enhancement_can_be_switched_without_changing_original() {
+        let mut clip = Clip::test_clip();
+        clip.poses.fill(Pose::Other);
+        clip.mouthpark.fill(Pose::Other);
+        clip.stereo.fill(0.5);
+        clip.stereo[12000..16000].fill(0.01);
+        let base = clip.timeline(Settings::default());
+        let enhanced = clip.timeline(Settings {
+            enhanced: true,
+            ..Default::default()
+        });
+        assert_eq!(enhanced[0], Some(Pose::Rest));
+        assert_eq!(base[3], Some(Pose::Other));
+        assert_eq!(enhanced[3], Some(Pose::Closed));
+        assert_eq!(base, clip.timeline(Settings::default()));
+        assert_eq!(enhanced.len(), base.len());
+    }
+    #[test]
+    fn silence_overrides_every_style_and_articulation_mode() {
+        let mut clip = Clip::test_clip();
+        clip.poses.fill(Pose::Open);
+        clip.mouthpark.fill(Pose::Other);
+        clip.stereo.fill(0.35);
+        // 45 ms inside speech, followed by a quiet tail.
+        clip.stereo[48000..52320].fill(0.01);
+        clip.stereo[86400..].fill(0.);
+        clip.transitions = vec![52];
+        for style in [Style::Pop, Style::Ink, Style::MouthPark, Style::Cutout] {
+            for fps in [24, 25, 30, 60] {
+                for enhanced in [true, false] {
+                    let settings = Settings {
+                        style,
+                        fps,
+                        enhanced,
+                        ..Default::default()
+                    };
+                    let frames = clip.timeline(settings);
+                    assert_eq!(frames.len(), fps);
+                    for (i, &pose) in frames.iter().enumerate() {
+                        let t = (i as f64 + 0.5) / fps as f64;
+                        if i == 0 || (0.5..0.545).contains(&t) || t >= 0.9 {
+                            assert_eq!(pose, Some(Pose::Rest), "fps={fps} frame={i}");
+                        } else {
+                            assert_ne!(pose, Some(Pose::Rest));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn silence_requires_both_channels_and_full_duration() {
+        let mut clip = Clip::test_clip();
+        clip.poses.fill(Pose::Open);
+        clip.mouthpark.fill(Pose::Open);
+        clip.stereo.fill(0.1);
+        clip.stereo[12000..16318].fill(0.);
+        for pair in clip.stereo[24000..48000].as_chunks_mut::<2>().0 {
+            *pair = [0., 0.02];
+        }
+        let frames = clip.timeline(Settings::default());
+        assert!(frames[1..].iter().all(|&p| p == Some(Pose::Open)));
+        clip.stereo.fill(0.);
+        assert!(
+            clip.timeline(Settings {
+                hide_silence: false,
+                ..Default::default()
+            })
+            .iter()
+            .all(|&p| p == Some(Pose::Rest))
+        );
+    }
+    #[test]
+    fn cutout_preserves_mouthpark_timing() {
+        let mut clip = Clip::test_clip();
+        clip.poses.fill(Pose::Other);
+        clip.mouthpark.fill(Pose::Hush);
+        clip.stereo.fill(0.25);
+        clip.transitions = vec![50];
+        for enhanced in [false, true] {
+            let settings = Settings {
+                style: Style::Cutout,
+                enhanced,
+                ..Default::default()
+            };
+            let frames = clip.timeline(settings);
+            assert_eq!(
+                frames,
+                clip.timeline(Settings {
+                    style: Style::MouthPark,
+                    ..settings
+                })
+            );
+            assert_eq!(frames[0], Some(Pose::Rest));
+            assert_eq!(
+                frames[12],
+                Some(if enhanced { Pose::Closed } else { Pose::Hush })
+            );
+        }
+    }
+    #[test]
+    fn green_screen_default_preserves_overrides_and_alpha() {
+        let mut settings = Settings::default();
+        for style in [Style::Pop, Style::Ink, Style::MouthPark, Style::Cutout] {
+            settings.style = style;
+            let rgba = crate::art::draw(Pose::Rest, style, 320, 180, settings.background());
+            assert_eq!(&rgba[..4], &[0, 255, 0, 255]);
+        }
+        settings.color = [255, 216, 169];
+        assert_eq!(settings.background(), Some([255, 216, 169]));
+        settings.format = Format::Mov;
+        assert_eq!(settings.background(), None);
+        settings.format = Format::Mp4;
+        assert_eq!(settings.background(), Some([255, 216, 169]));
+    }
+
+    #[test]
+    fn hide_silence_only_for_long_continuous_intervals() {
+        let mut clip = Clip::test_clip();
+        clip.stereo.fill(0.2);
+        clip.poses.fill(Pose::Closed);
+        clip.mouthpark.fill(Pose::Closed);
+        // Initial 150 ms, just under 150 ms, exactly 150 ms, and a quiet tail.
+        clip.stereo[..14400].fill(0.);
+        clip.stereo[19200..33598].fill(0.);
+        clip.stereo[38400..52800].fill(0.01);
+        for pair in clip.stereo[57600..76800].as_chunks_mut::<2>().0 {
+            *pair = [0., 0.02];
+        }
+        clip.stereo[81600..].fill(0.);
+        clip.stereo.extend([0., 0.]);
+        for style in [Style::Cutout, Style::MouthPark, Style::Ink, Style::Pop] {
+            for fps in [24, 25, 30, 60] {
+                for enhanced in [false, true] {
+                    let settings = Settings {
+                        style,
+                        fps,
+                        enhanced,
+                        ..Default::default()
+                    };
+                    let base = clip.timeline(Settings {
+                        hide_silence: false,
+                        ..settings
+                    });
+                    let hidden = clip.timeline(settings);
+                    assert_eq!(base.len(), fps + 1);
+                    assert_eq!(hidden.len(), base.len());
+                    for (i, &frame) in hidden.iter().enumerate() {
+                        let t = (i as f64 + 0.5) / fps as f64;
+                        let quiet = t < 0.15 || (0.4..0.55).contains(&t) || t >= 0.85;
+                        assert_eq!(frame.is_none(), quiet, "fps={fps}, frame={i}");
+                        if !quiet {
+                            assert_eq!(frame, base[i]);
+                        }
+                        if (0.2..0.34997).contains(&t) {
+                            assert_eq!(frame, Some(Pose::Rest));
+                        }
+                        if (0.6..0.8).contains(&t) {
+                            assert_eq!(frame, Some(Pose::Closed));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hide_silence_keeps_rest_predictions_during_sound() {
+        let mut clip = Clip::test_clip();
+        clip.stereo.fill(0.15);
+        let s = Settings {
+            hide_silence: true,
+            ..Default::default()
+        };
+        assert!(clip.timeline(s).iter().all(|&p| p == Some(Pose::Rest)));
+        clip.stereo.fill(0.);
+        assert!(clip.timeline(s).iter().all(Option::is_none));
+    }
+    #[test]
+    fn invalid_settings_rejected_before_decode() {
+        for arg in ["--fps=0", "--size=13x20", "--color=FF11GG"] {
+            let args = ["no.wav", "test.mp4", arg].map(PathBuf::from);
+            assert!(
+                !generate(&args)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("Аудиофайл")
+            );
+        }
+    }
+}

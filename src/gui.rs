@@ -1,0 +1,824 @@
+mod handles;
+mod track;
+use crate::studio::edits::Edits;
+mod history;
+mod layers;
+mod projects;
+mod recent;
+use crate::studio::project::{Project, is_project};
+use projects::Action;
+#[cfg(test)]
+mod qa;
+use crate::{
+    APP_NAME, Pose,
+    art::{self, Style},
+    studio::{Clip, Format, Settings},
+};
+use anyhow::Result;
+use eframe::egui::{self, Align2, Color32 as C, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use layers::{Layer, Photo};
+use rodio::{OutputStream, OutputStreamBuilder, Sink, buffer::SamplesBuffer};
+use std::{
+    path::PathBuf,
+    sync::{Arc, mpsc},
+    time::Duration,
+};
+
+const MINT: C = C::from_rgb(99, 234, 189);
+const BG: C = C::from_rgb(19, 22, 30);
+const PANEL: C = C::from_rgb(31, 35, 46);
+const BUTTON: C = C::from_rgb(48, 54, 69);
+const MUTED: C = C::from_rgb(166, 177, 197);
+const WHITE: C = C::from_rgb(244, 247, 252);
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::from_min_size(pos2(x, y), vec2(w, h))
+}
+fn label(ui: &Ui, x: f32, y: f32, size: f32, c: C, s: &str) {
+    ui.painter().text(
+        pos2(x, y),
+        Align2::LEFT_CENTER,
+        s,
+        FontId::proportional(size),
+        c,
+    );
+}
+fn button(ui: &mut Ui, r: Rect, text: &str, active: bool, enabled: bool) -> bool {
+    let (bg, fg) = if !enabled {
+        (BUTTON, MUTED)
+    } else if active {
+        (MINT, BG)
+    } else {
+        (BUTTON, WHITE)
+    };
+    ui.place(
+        r,
+        egui::Button::new(egui::RichText::new(text).size(15.).color(fg))
+            .fill(bg)
+            .stroke(Stroke::NONE)
+            .corner_radius(8)
+            .min_size(r.size())
+            .sense(if enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            }),
+    )
+    .clicked()
+        && enabled
+}
+fn clock(t: f64) -> String {
+    format!("{:02}:{:05.2}", t as usize / 60, t % 60.)
+}
+
+enum Done {
+    Opened(PathBuf, Box<Project>),
+    Written(PathBuf, Box<Project>, Option<Action>),
+    Loaded(Clip),
+    Filtered(Clip),
+    VadReady,
+    Saved(PathBuf),
+    Picture(crate::picture::Picture),
+}
+#[derive(Default)]
+struct Studio {
+    logo: Option<egui::TextureHandle>,
+    recent: recent::Recent,
+    track: track::Track,
+    edits: Edits,
+    history: history::History,
+    saved: Project,
+    project_path: Option<PathBuf>,
+    pending: Option<Action>,
+    closing: bool,
+    settings: Settings,
+    editor: handles::Editor,
+    photo: Option<Photo>,
+    layer: Layer,
+    clip: Option<Arc<Clip>>,
+    job: Option<mpsc::Receiver<Result<Done>>>,
+    status: String,
+    error: bool,
+    filter: bool,
+    position: f64,
+    stream: Option<OutputStream>,
+    sink: Option<Sink>,
+    peaks: Vec<f32>,
+    automatic: Vec<Option<Pose>>,
+    timeline: Vec<Option<Pose>>,
+    textures: std::collections::HashMap<(Pose, Style), egui::TextureHandle>,
+}
+impl Studio {
+    fn stop(&mut self) {
+        self.sink = None;
+    }
+    fn start(&mut self, text: &str, f: impl FnOnce() -> Result<Done> + Send + 'static) {
+        self.stop();
+        self.status = text.into();
+        self.error = false;
+        let (tx, rx) = mpsc::channel();
+        self.job = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+    }
+    fn open(&mut self, path: PathBuf) {
+        if is_project(&path) {
+            self.start("Открытие проекта…", move || {
+                let p = Project::open(&path)?;
+                Ok(Done::Opened(path, Box::new(p)))
+            });
+            return;
+        }
+        let filter = self.filter;
+        let vad = self.settings.detect_speech;
+        self.start("Анализ речи…", move || {
+            let clip = Clip::load(path, filter)?;
+            if vad {
+                clip.prepare_vad()?;
+            }
+            Ok(Done::Loaded(clip))
+        });
+    }
+    fn export_snapshot(&self) -> (Settings, Option<crate::picture::Picture>) {
+        (
+            self.settings,
+            self.visible_photo().map(|p| p.picture.clone()),
+        )
+    }
+    fn export_video(&mut self) {
+        let Some(clip) = self.clip.clone() else {
+            return;
+        };
+        let (s, background) = self.export_snapshot();
+        let edits = self.edits.clone();
+        let ext = s.extension();
+        let stem = clip.path.file_stem().unwrap_or_default().to_string_lossy();
+        let dialog = rfd::FileDialog::new();
+        let dialog = if s.format == Format::Png {
+            dialog
+                .set_title("Введите имя новой папки для последовательности PNG")
+                .set_file_name(format!("{stem}-frames"))
+        } else {
+            dialog
+                .add_filter(ext, &[ext])
+                .set_file_name(format!("{stem}-mouth.{ext}"))
+        };
+        if let Some(path) = dialog.save_file() {
+            let path = if s.format != Format::Png && path.extension().is_none() {
+                path.with_extension(ext)
+            } else {
+                path
+            };
+            self.start("Экспорт…", move || {
+                clip.export(&path, s, background.as_ref(), &edits)?;
+                Ok(Done::Saved(path))
+            });
+        }
+    }
+    fn play(&mut self) -> Result<()> {
+        if self.sink.is_some() {
+            self.stop();
+            return Ok(());
+        }
+        let Some(clip) = &self.clip else {
+            return Ok(());
+        };
+        if self.position >= clip.duration() {
+            self.position = 0.;
+        }
+        if self.stream.is_none() {
+            self.stream = Some(OutputStreamBuilder::open_default_stream()?);
+        }
+        self.track.clear_selection();
+        let sink = Sink::connect_new(self.stream.as_ref().unwrap().mixer());
+        sink.pause();
+        sink.append(SamplesBuffer::new(2, 48000, clip.stereo.clone()));
+        if self.position > 0. {
+            sink.try_seek(Duration::from_secs_f64(self.position))
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+        }
+        sink.play();
+        self.sink = Some(sink);
+        Ok(())
+    }
+    fn tick(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.job {
+            let result = match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(_) => Err(anyhow::anyhow!("Обработка прервана")),
+                Ok(r) => r,
+            };
+            self.job = None;
+            match result {
+                Ok(Done::VadReady) => {
+                    let before = self.snapshot();
+                    self.settings.detect_speech = true;
+                    self.refresh_timeline(before.settings, false);
+                    self.history.record(before, &self.snapshot());
+                    self.status = "Определение речи включено".into();
+                }
+                Ok(Done::Filtered(c)) => {
+                    let before = self.snapshot();
+                    let pos = self.position.min(c.duration());
+                    self.install_clip(Some(Arc::new(c)), pos);
+                    self.history.record(before, &self.snapshot());
+                    self.status = "Готово к просмотру".into();
+                }
+                Ok(Done::Loaded(c)) => {
+                    let before = self.snapshot();
+                    self.edits = Edits::default();
+                    self.install_clip(Some(Arc::new(c)), 0.);
+                    self.history.record(before, &self.snapshot());
+                    self.status = "Готово к просмотру".into();
+                }
+                Ok(Done::Opened(path, p)) => {
+                    self.restore(ctx, Some(path), *p);
+                    self.remember_project();
+                }
+                Ok(Done::Written(path, p, next)) => {
+                    self.saved = *p;
+                    self.project_path = Some(path);
+                    self.status = "Проект сохранён".into();
+                    self.remember_project();
+                    if let Some(action) = next {
+                        self.proceed(ctx, action);
+                    }
+                }
+                Ok(Done::Picture(p)) => {
+                    let before = self.snapshot();
+                    self.set_picture(ctx, p);
+                    self.history.record(before, &self.snapshot());
+                }
+                Ok(Done::Saved(p)) => self.status = format!("Сохранено  {}", p.display()),
+                Err(e) => {
+                    self.error = true;
+                    self.status = format!("{e:#}");
+                    if let Some(c) = &self.clip {
+                        self.filter = c.filtered;
+                    }
+                }
+            }
+        }
+        if let (Some(sink), Some(c)) = (&self.sink, &self.clip) {
+            if sink.empty() {
+                self.position = c.duration();
+                self.stop();
+            } else {
+                self.position = sink.get_pos().as_secs_f64().min(c.duration());
+                ctx.request_repaint_after(Duration::from_millis(12));
+            }
+        }
+    }
+    fn refresh_timeline(&mut self, previous: Settings, force: bool) {
+        let timing = |s: Settings| (s.enhanced, s.hide_silence, s.detect_speech, s.fps, s.style);
+        let rebuild = timing(previous) != timing(self.settings);
+        if (force || rebuild)
+            && let Some(c) = &self.clip
+        {
+            if rebuild || self.automatic.is_empty() {
+                self.automatic = c.timeline(self.settings);
+            }
+            self.timeline.clone_from(&self.automatic);
+            self.edits
+                .apply(&mut self.timeline, self.settings.fps, c.stereo.len() / 2);
+        }
+    }
+    fn controls(&mut self, ui: &mut Ui, x: f32, h: f32) {
+        let ready = self.job.is_none();
+        let w = 256.;
+        ui.painter()
+            .rect_filled(rect(x - 20., 80., w + 40., h - 104.), 14, PANEL);
+        label(ui, x, 110., 18., WHITE, "Настройки");
+        label(ui, x, 152., 14., MUTED, "Набор ртов");
+        let previous = self.settings;
+        for (name, style, left, width) in [
+            ("Pop", Style::Pop, 0., 44.),
+            ("Ink", Style::Ink, 49., 39.),
+            ("MouthPark", Style::MouthPark, 93., 91.),
+            ("Cutout", Style::Cutout, 189., 67.),
+        ] {
+            if button(
+                ui,
+                rect(x + left, 170., width, 36.),
+                name,
+                self.settings.style == style,
+                true,
+            ) {
+                self.settings.style = style;
+            }
+        }
+
+        let mut checkbox = |y, checked: &mut bool, text: &str| {
+            let row = egui::UiBuilder::new()
+                .max_rect(rect(x, y, w, 24.))
+                .layout(egui::Layout::left_to_right(egui::Align::Center));
+            ui.scope_builder(row, |ui| {
+                ui.checkbox(checked, egui::RichText::new(text).size(15.).color(WHITE))
+            })
+            .inner
+        };
+        checkbox(208., &mut self.settings.enhanced, "Усиленная артикуляция").on_hover_text(
+            "Короткие смыкания губ при смене звука или спаде громкости внутри длинных поз etc",
+        );
+        let hide = checkbox(
+            233.,
+            &mut self.settings.hide_silence,
+            "Скрывать рот в паузах",
+        );
+        hide.on_hover_text(
+            "Скрывать рот на паузах от 150 мс и в паузах, найденных детектором речи. Фон остаётся.",
+        );
+        let mut detect = self.settings.detect_speech;
+        let response = checkbox(258., &mut detect, "Определение речи");
+        let hint = "Silero VAD ищет паузы на шумном фоне. В них рот скрывается или закрывается. Ручные правки сохраняются.";
+        if response.on_hover_text(hint).changed() && ready {
+            if detect
+                && let Some(clip) = self.clip.clone()
+                && !clip.has_vad()
+            {
+                self.start("Определение речи…", move || {
+                    clip.prepare_vad()?;
+                    Ok(Done::VadReady)
+                });
+            } else {
+                self.settings.detect_speech = detect;
+                self.error = false;
+                self.status = if detect {
+                    "Определение речи включено"
+                } else {
+                    "Определение речи выключено"
+                }
+                .into();
+            }
+        }
+        if button(
+            ui,
+            rect(x, 285., w, 29.),
+            if self.filter {
+                "Срез НЧ 120 Гц   •   вкл"
+            } else {
+                "Срез НЧ 120 Гц   •   выкл"
+            },
+            self.filter,
+            ready,
+        ) {
+            let filter = !self.filter;
+            if let Some(c) = &self.clip {
+                let clip = c.clone();
+                self.start("Анализ речи…", move || {
+                    Ok(Done::Filtered(clip.reanalyze(filter)?))
+                });
+            } else {
+                self.filter = filter;
+            }
+        }
+        label(ui, x, 327., 14., MUTED, "Разрешение");
+        for (i, (width, height)) in [(1280, 720), (1920, 1080), (1080, 1080), (720, 1280)]
+            .into_iter()
+            .enumerate()
+        {
+            if button(
+                ui,
+                rect(
+                    x + (i % 2) as f32 * 132.,
+                    345. + (i / 2) as f32 * 39.,
+                    124.,
+                    33.,
+                ),
+                &format!("{width} × {height}"),
+                self.settings.width == width,
+                true,
+            ) {
+                self.settings.width = width;
+                self.settings.height = height;
+            }
+        }
+        label(ui, x, 449., 14., MUTED, "Кадров в секунду");
+        for (i, fps) in [24, 25, 30, 60].into_iter().enumerate() {
+            if button(
+                ui,
+                rect(x + i as f32 * 66., 467., 58., 33.),
+                &fps.to_string(),
+                self.settings.fps == fps,
+                true,
+            ) {
+                self.settings.fps = fps;
+            }
+        }
+        if previous.fps != self.settings.fps {
+            self.track.reset();
+        }
+        self.refresh_timeline(previous, false);
+        label(ui, x, 533., 14., MUTED, "Формат и фон");
+        let [red, green, blue] = self.settings.color;
+        if self.settings.format == Format::Mp4 {
+            label(
+                ui,
+                x + 111.,
+                533.,
+                13.,
+                MUTED,
+                &format!("#{red:02X}{green:02X}{blue:02X}"),
+            );
+        }
+        label(ui, x + 205., 533., 13., MUTED, "Ctrl+V");
+        let mut left = x;
+        for (format, name, width, hint) in [
+            (Format::Mp4, "MP4", 45., "H.264 и AAC, цветной фон"),
+            (
+                Format::Mov,
+                "MOV",
+                46.,
+                "ProRes 4444 с прозрачностью и звуком",
+            ),
+            (
+                Format::Webm,
+                "WebM",
+                59.,
+                "VP9 с прозрачностью и звуком Opus",
+            ),
+            (
+                Format::Png,
+                "PNG",
+                46.,
+                "Новая папка с кадрами RGBA без звука",
+            ),
+            (
+                Format::Dat,
+                "DAT",
+                44.,
+                "MohoSwitch1, только позы. Скрытый рот записывается как rest",
+            ),
+        ] {
+            let slot = rect(left, 550., width, 34.);
+            if button(ui, slot, name, self.settings.format == format, true) {
+                self.settings.format = format;
+            }
+            ui.interact(slot, ui.id().with(name), Sense::hover())
+                .on_hover_text(hint);
+            left += width + 4.;
+        }
+        self.picture_buttons(ui, x);
+        if button(
+            ui,
+            rect(x, h - 90., w, 46.),
+            match self.settings.format {
+                Format::Png => "Экспорт кадров PNG",
+                Format::Dat => "Экспорт поз DAT",
+                _ => "Экспорт видео",
+            },
+            true,
+            self.clip.is_some() && self.job.is_none(),
+        ) {
+            self.export_video();
+        }
+    }
+    fn preview(&mut self, ui: &mut Ui, area: Rect) {
+        let s = self.settings;
+        let scale = (area.width() / s.width as f32).min(area.height() / s.height as f32);
+        let r =
+            Rect::from_center_size(area.center(), vec2(s.width as f32, s.height as f32) * scale);
+        let selection = if self.layer == Layer::Background
+            && let Some(photo) = self.photo.as_mut()
+        {
+            let size = photo.fitted_size(r);
+            self.editor
+                .interact(ui, r, &mut photo.picture.placement, Some(size))
+        } else {
+            self.editor
+                .interact(ui, r, &mut self.settings.placement, None)
+        };
+        let geometry = handles::Geometry::new(self.settings.placement, r, None);
+        let p = ui.painter();
+        p.rect_filled(area, 12, C::from_rgb(12, 14, 20));
+        if let Some([a, b, c]) = s.background() {
+            p.rect_filled(r, 0, C::from_rgb(a, b, c));
+        } else {
+            let tiles = p.with_clip_rect(r);
+            for y in 0..=(r.height() / 18.) as usize {
+                for x in 0..=(r.width() / 18.) as usize {
+                    tiles.rect_filled(
+                        Rect::from_min_size(r.min + vec2(x as f32, y as f32) * 18., vec2(18., 18.)),
+                        0,
+                        C::from_gray(if (x + y) % 2 == 0 { 216 } else { 248 }),
+                    );
+                }
+            }
+        }
+        if let Some(photo) = self.visible_photo() {
+            photo.paint(ui, r);
+        }
+        let frame = self.current_frame();
+        let Some(pose) = self
+            .timeline
+            .get(frame.min(self.timeline.len().saturating_sub(1)))
+            .copied()
+            .unwrap_or(Some(Pose::Rest))
+        else {
+            self.editor.overlay(ui, r, &selection);
+            return;
+        };
+        let texture = self.textures.entry((pose, s.style)).or_insert_with(|| {
+            let image = if s.style == Style::MouthPark {
+                let sprite = crate::mouthpark::sprite(pose);
+                egui::ColorImage::from_rgba_premultiplied([200, 200], sprite.data())
+            } else {
+                egui::ColorImage::from_rgba_unmultiplied(
+                    [960, 540],
+                    &art::draw(pose, s.style, 960, 540, None),
+                )
+            };
+            ui.ctx()
+                .load_texture(format!("{pose:?}"), image, egui::TextureOptions::LINEAR)
+        });
+        let field = if s.style == Style::MouthPark {
+            egui::Vec2::splat(crate::mouthpark::FIELD)
+        } else {
+            vec2(480., 270.)
+        };
+        let mut mesh = egui::Mesh::with_texture(texture.id());
+        mesh.add_rect_with_uv(
+            Rect::from_center_size(geometry.center, field * geometry.scale),
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            C::WHITE,
+        );
+        mesh.rotate(geometry.rotation, geometry.center);
+        p.with_clip_rect(r).add(egui::Shape::mesh(mesh));
+        self.editor.overlay(ui, r, &selection);
+    }
+
+    fn transport(&mut self, ui: &mut Ui, w: f32, h: f32) {
+        let duration = self.clip.as_ref().map_or(0., |c| c.duration());
+        let active = duration > 0. && self.job.is_none();
+        let y = h - 184.;
+        self.draw_track(ui, w, y, active, duration);
+        let toggle =
+            button(
+                ui,
+                rect(42., y + 72., 108., 34.),
+                if self.sink.is_some() {
+                    "Пауза"
+                } else {
+                    "Пуск"
+                },
+                true,
+                active,
+            ) || (active && ui.is_enabled() && ui.input(|i| i.key_pressed(egui::Key::Space)));
+        if toggle && let Err(e) = self.play() {
+            self.status = format!("Ошибка звука: {e}");
+            self.error = true;
+        }
+        if button(
+            ui,
+            rect(160., y + 72., 106., 34.),
+            "В начало",
+            false,
+            active,
+        ) {
+            self.stop();
+            self.position = 0.;
+            self.track.reset();
+        }
+        label(
+            ui,
+            w - 150.,
+            y + 89.,
+            16.,
+            WHITE,
+            &format!("{}   /   {}", clock(self.position), clock(duration)),
+        );
+    }
+}
+impl eframe::App for Studio {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.tick(ui.ctx());
+        let size = ui.available_size();
+        let (w, h) = (size.x, size.y);
+        ui.painter().rect_filled(ui.max_rect(), 0, BG);
+        let logo = self.logo.get_or_insert_with(|| {
+            let icon = app_icon();
+            let image = egui::ColorImage::from_rgba_unmultiplied(
+                [icon.width as usize, icon.height as usize],
+                &icon.rgba,
+            );
+            ui.ctx()
+                .load_texture("smile", image, egui::TextureOptions::LINEAR)
+        });
+        ui.painter().image(
+            logo.id(),
+            rect(18., 19., 40., 40.),
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            C::WHITE,
+        );
+        label(ui, 66., 28., 23., WHITE, APP_NAME);
+        label(ui, 67., 54., 14., MINT, "luna-park discoteque");
+        self.history_bar(ui, h);
+        self.project_bar(ui, w);
+        if button(
+            ui,
+            rect(w - 199., 19., 175., 40.),
+            "Открыть аудио",
+            false,
+            self.job.is_none(),
+        ) && let Some(p) = rfd::FileDialog::new()
+            .add_filter("Аудио", &["wav", "ogg", "mp3", "flac", "m4a"])
+            .pick_file()
+        {
+            if is_project(&p) {
+                self.request(ui.ctx(), Action::Open(p));
+            } else {
+                self.open(p);
+            }
+        }
+        if ui.is_enabled()
+            && self.job.is_none()
+            && let Some(path) =
+                ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned()))
+        {
+            if is_project(&path) {
+                self.request(ui.ctx(), Action::Open(path));
+            } else if path.extension().is_some_and(|ext| {
+                ["jpg", "jpeg", "png"]
+                    .iter()
+                    .any(|e| ext.eq_ignore_ascii_case(e))
+            }) {
+                self.load_picture(Some(path));
+            } else {
+                self.open(path);
+            }
+        }
+        let left = w - 364.;
+        let source = self
+            .clip
+            .as_ref()
+            .map(|c| {
+                c.path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string()
+            })
+            .unwrap_or_else(|| "Аудио, картинка или .cls".into());
+        ui.painter()
+            .with_clip_rect(rect(264., 12., w - 454., 52.))
+            .text(
+                pos2(264., 51.),
+                Align2::LEFT_CENTER,
+                source,
+                FontId::proportional(15.),
+                MUTED,
+            );
+        let before = self.snapshot();
+        self.controls(ui, w - 300., h);
+        if self.job.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(40));
+        }
+        self.transport(ui, left, h);
+        let offset = if self.photo.is_some() {
+            self.layer_bar(ui, rect(24., 80., left, 38.));
+            44.
+        } else {
+            0.
+        };
+        handles::toolbar(
+            ui,
+            rect(24., 80. + offset, left, 44.),
+            self.active_placement(),
+        );
+        let extra = if self.track.open && !self.timeline.is_empty() {
+            track::EXTRA
+        } else {
+            0.
+        };
+        self.preview(
+            ui,
+            rect(24., 134. + offset, left, h - 334. - offset - extra),
+        );
+        let holding = ui.input(|i| i.pointer.primary_down()) || ui.ctx().text_edit_focused();
+        self.history.frame(before, &self.snapshot(), holding);
+        let status = if self.status.is_empty() {
+            "WAV   /   MP3   /   OGG   /   FLAC   /   M4A"
+        } else {
+            &self.status
+        };
+        ui.place(
+            rect(252., h - 54., left - 228., 32.),
+            egui::Label::new(egui::RichText::new(status).size(14.).color(if self.error {
+                C::LIGHT_RED
+            } else {
+                MUTED
+            }))
+            .truncate(),
+        )
+        .on_hover_text(status);
+    }
+}
+
+fn app_icon() -> egui::IconData {
+    let pixels = image::load_from_memory(include_bytes!("../assets/brand/smile.png"))
+        .expect("embedded app icon")
+        .into_rgba8();
+    egui::IconData {
+        width: pixels.width(),
+        height: pixels.height(),
+        rgba: pixels.into_raw(),
+    }
+}
+
+pub fn run(path: Option<PathBuf>) -> Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_app_id("CartoonLipSync")
+            .with_icon(app_icon())
+            .with_title(crate::app_title())
+            .with_inner_size([1130., 760.])
+            .with_min_inner_size([900., 740.])
+            .with_drag_and_drop(true),
+        ..Default::default()
+    };
+    eframe::run_native(
+        APP_NAME,
+        options,
+        Box::new(move |cc| {
+            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            let mut app = Studio {
+                recent: recent::Recent::load(),
+                ..Default::default()
+            };
+            if let Some(path) = path {
+                app.open(path);
+            }
+            Ok(Box::new(app))
+        }),
+    )
+    .map_err(|e| anyhow::anyhow!("{e}"))
+}
+#[test]
+fn switches_and_waveform_accept_pointer_input() {
+    let mut app = Studio::default();
+    assert!(app.settings.style == Style::Cutout);
+    let ctx = egui::Context::default();
+    let click = |app: &mut Studio, pos: Pos2| {
+        for state in [None, Some(true), Some(false)] {
+            let mut events = vec![egui::Event::PointerMoved(pos)];
+            if let Some(pressed) = state {
+                events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                });
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(rect(0., 0., 1130., 760.)),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                app.controls(ui, 830., 760.);
+                app.transport(ui, 766., 760.);
+            });
+            output.textures_delta.clear();
+        }
+    };
+    click(&mut app, pos2(962., 188.));
+    assert!(app.settings.style == Style::MouthPark);
+    click(&mut app, pos2(897., 188.));
+    assert!(app.settings.style == Style::Ink);
+    click(&mut app, pos2(900., 564.));
+    assert_eq!(app.settings.format, Format::Mov);
+    for (x, format) in [
+        (950., Format::Webm),
+        (1008., Format::Png),
+        (1062., Format::Dat),
+        (850., Format::Mp4),
+    ] {
+        click(&mut app, pos2(x, 564.));
+        assert_eq!(app.settings.format, format);
+    }
+    click(&mut app, pos2(932., 298.));
+    assert!(app.filter);
+    click(&mut app, pos2(1000., 483.));
+    assert_eq!(app.settings.fps, 30);
+    app.clip = Some(Arc::new(Clip::test_clip()));
+    click(&mut app, pos2(838., 220.));
+    assert!(app.settings.enhanced);
+    assert_eq!(app.timeline.len(), 30);
+    click(&mut app, pos2(962., 188.));
+    assert!(app.settings.style == Style::MouthPark);
+    assert!(app.timeline.iter().all(Option::is_none));
+    click(&mut app, pos2(1050., 188.));
+    assert!(app.settings.style == Style::Cutout);
+    assert!(app.timeline.iter().all(Option::is_none));
+    click(&mut app, pos2(838., 220.));
+    assert!(!app.settings.enhanced);
+    assert!(app.settings.hide_silence);
+    click(&mut app, pos2(838., 245.));
+    assert!(!app.settings.hide_silence && app.timeline.iter().all(Option::is_some));
+    click(&mut app, pos2(838., 245.));
+    assert!(app.timeline.iter().all(Option::is_none));
+    click(&mut app, pos2(407., 610.));
+    assert!((app.position - 0.5).abs() < 0.01);
+    click(&mut app, pos2(220., 665.));
+    assert_eq!(app.position, 0.);
+}

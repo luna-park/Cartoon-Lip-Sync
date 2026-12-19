@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><rect x="2" y="2" width="124" height="124" rx="30" fill="#63eabd"/><g transform="rotate(-8 64 64)">
+<path fill="#141722" d="M12 43 Q10 31 24 33 Q63 40 104 31 Q119 28 116 44 C110 84 90 107 64 107 C39 107 19 83 12 43Z"/>
+<g fill="#fffdf3">
+<rect x="28" y="51" width="10" height="14" rx="5"/><rect x="43" y="47" width="10" height="23" rx="5"/><rect x="58" y="43" width="11" height="32" rx="5"/><rect x="74" y="50" width="10" height="18" rx="5"/><rect x="89" y="44" width="10" height="26" rx="5"/>
+</g>
+<path fill="#ff596c" d="M36 83Q50 73 65 84Q81 75 92 85Q80 99 64 99Q46 99 36 83Z"/>
+</g></svg>

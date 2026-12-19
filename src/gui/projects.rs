@@ -1,0 +1,336 @@
+use super::*;
+use egui::{Key, Modifiers, ViewportCommand};
+
+pub(super) enum Action {
+    New,
+    Open(PathBuf),
+    Close,
+}
+
+fn dialog() -> rfd::FileDialog {
+    rfd::FileDialog::new().add_filter("Проект Cartoon Lip Sync", &["cls"])
+}
+
+impl Studio {
+    pub(super) fn snapshot(&self) -> Project {
+        Project {
+            settings: self.settings,
+            edits: self.edits.clone(),
+            clip: self.clip.clone(),
+            filter: self.filter,
+            position: self.position,
+            photo: self.photo.as_ref().map(|p| p.picture.clone()),
+            visible: self.photo.as_ref().is_some_and(|p| p.visible),
+            editing_photo: self.layer == Layer::Background,
+        }
+    }
+
+    pub(super) fn install_clip(&mut self, clip: Option<Arc<Clip>>, position: f64) {
+        self.stop();
+        self.position = position;
+        self.track.reset();
+        self.peaks.clear();
+        self.timeline.clear();
+        self.automatic.clear();
+        if let Some(c) = &clip {
+            self.peaks = c
+                .stereo
+                .chunks(c.stereo.len().div_ceil(480))
+                .map(|s| s.iter().map(|x| x.abs()).fold(0., f32::max))
+                .collect();
+
+            self.filter = c.filtered;
+        }
+        self.clip = clip;
+        self.refresh_timeline(self.settings, true);
+    }
+
+    pub(super) fn apply_scene(&mut self, ctx: &egui::Context, p: &Project) {
+        let previous = self.settings;
+        if self.settings.fps != p.settings.fps {
+            self.track.reset();
+        } else {
+            self.track.clear_selection();
+        }
+        let changed = self.edits != p.edits;
+        self.edits = p.edits.clone();
+        self.settings = p.settings;
+        self.filter = p.filter;
+        if self.snapshot().same_clip(p) {
+            self.stop();
+            self.position = p.position;
+            self.refresh_timeline(previous, changed);
+        } else {
+            self.install_clip(p.clip.clone(), p.position);
+        }
+        if let Some(photo) = &p.photo {
+            if let Some(layer) = &mut self.photo
+                && Arc::ptr_eq(&layer.picture.pixels, &photo.pixels)
+            {
+                layer.picture = photo.clone();
+            } else {
+                self.set_picture(ctx, photo.clone());
+            }
+            if let Some(layer) = &mut self.photo {
+                layer.visible = p.visible;
+            }
+        } else {
+            self.photo = None;
+        }
+        self.layer = if p.editing_photo {
+            Layer::Background
+        } else {
+            Layer::Mouth
+        };
+        self.editor = Default::default();
+    }
+    pub(super) fn restore(&mut self, ctx: &egui::Context, path: Option<PathBuf>, p: Project) {
+        self.history = Default::default();
+        self.apply_scene(ctx, &p);
+        self.status = if path.is_some() {
+            "Проект открыт"
+        } else {
+            "Новый проект"
+        }
+        .into();
+        self.error = false;
+        self.saved = p;
+        self.project_path = path;
+    }
+
+    fn save_project(&mut self, as_copy: bool, next: Option<Action>) {
+        self.stop();
+        let mut path = self.project_path.clone();
+        if as_copy || path.is_none() {
+            let name = path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|s| s.to_string_lossy().into_owned())
+                .or_else(|| {
+                    self.clip
+                        .as_ref()?
+                        .path
+                        .file_stem()
+                        .map(|s| format!("{}.cls", s.to_string_lossy()))
+                })
+                .unwrap_or_else(|| "Проект.cls".into());
+            path = dialog().set_file_name(name).save_file();
+        }
+        let Some(mut path) = path else { return };
+        if path.extension().is_none() {
+            path.set_extension("cls");
+        }
+        let p = self.snapshot();
+        self.start("Сохранение проекта…", move || {
+            p.save(&path)?;
+            Ok(Done::Written(path, Box::new(p), next))
+        });
+    }
+
+    pub(super) fn proceed(&mut self, ctx: &egui::Context, action: Action) {
+        match action {
+            Action::New => self.restore(ctx, None, Project::default()),
+            Action::Open(path) => self.open(path),
+            Action::Close => {
+                self.closing = true;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+    pub(super) fn request(&mut self, ctx: &egui::Context, action: Action) {
+        self.stop();
+        if self.saved.same_content(&self.snapshot()) {
+            self.proceed(ctx, action);
+        } else {
+            self.pending = Some(action);
+            ctx.request_repaint();
+        }
+    }
+
+    pub(super) fn project_bar(&mut self, ui: &mut Ui, w: f32) {
+        let ctx = ui.ctx().clone();
+        let dirty = !self.saved.same_content(&self.snapshot());
+        let busy = self.job.is_some();
+        if ctx.input(|i| i.viewport().close_requested()) && !self.closing && (busy || dirty) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            if !busy && self.pending.is_none() {
+                self.request(&ctx, Action::Close);
+            }
+        }
+        if self.pending.is_some() {
+            let mut choice = None;
+            let response = egui::Modal::new(egui::Id::new("discard-project")).show(&ctx, |ui| {
+                ui.heading("Сохранить изменения проекта?");
+                ui.label("Если продолжить без сохранения, изменения будут потеряны.");
+                ui.add_space(8.);
+                ui.horizontal(|ui| {
+                    if ui.button("Сохранить").clicked() {
+                        choice = Some(true);
+                    }
+                    if ui.button("Не сохранять").clicked() {
+                        choice = Some(false);
+                    }
+                    if ui.button("Отмена").clicked() {
+                        self.pending = None;
+                    }
+                });
+            });
+            if response.should_close() {
+                self.pending = None;
+            }
+            if let Some(save) = choice
+                && let Some(action) = self.pending.take()
+            {
+                if save {
+                    self.save_project(false, Some(action));
+                } else {
+                    self.proceed(&ctx, action);
+                }
+            }
+            ui.disable();
+        }
+        let name = self
+            .project_path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|s| s.to_string_lossy())
+            .unwrap_or("Без имени".into());
+        ui.painter()
+            .with_clip_rect(rect(264., 12., w - 454., 28.))
+            .text(
+                pos2(264., 27.),
+                Align2::LEFT_CENTER,
+                format!("{}{name}", if dirty { "* " } else { "" }),
+                FontId::proportional(16.),
+                WHITE,
+            );
+        if busy {
+            ui.disable();
+        }
+        let menu = ui.place(
+            rect(w - 435., 19., 105., 40.),
+            egui::Button::new(egui::RichText::new("Проект ⏷").size(15.).color(WHITE))
+                .fill(BUTTON)
+                .corner_radius(8)
+                .min_size(vec2(105., 40.)),
+        );
+        let mut save = button(
+            ui,
+            rect(w - 320., 19., 111., 40.),
+            "Сохранить",
+            false,
+            !busy,
+        );
+        if !ui.is_enabled() {
+            return;
+        }
+        let key = |key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key));
+        let mut copy =
+            ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::S));
+        let mut new = key(Key::N);
+        let mut open = key(Key::O);
+        save |= key(Key::S);
+        let mut recent = None;
+        egui::Popup::menu(&menu).show(|ui| {
+            for (name, shortcut, flag) in [
+                ("Новый", "Ctrl+N", &mut new),
+                ("Открыть…", "Ctrl+O", &mut open),
+                ("Сохранить", "Ctrl+S", &mut save),
+                ("Сохранить как…", "Ctrl+Shift+S", &mut copy),
+            ] {
+                if ui
+                    .add(egui::Button::new(name).shortcut_text(shortcut))
+                    .clicked()
+                {
+                    *flag = true;
+                    ui.close();
+                }
+                if shortcut == "Ctrl+O" {
+                    recent = self.recent_menu(ui);
+                    ui.separator();
+                }
+            }
+        });
+        if let Some(path) = recent {
+            egui::Popup::close_all(&ctx);
+            self.request(&ctx, Action::Open(path));
+        } else if new {
+            self.request(&ctx, Action::New);
+        } else if open {
+            if let Some(p) = dialog().pick_file() {
+                self.request(&ctx, Action::Open(p));
+            }
+        } else if copy || save {
+            self.save_project(copy, None);
+        }
+        if self.job.is_some() || self.pending.is_some() {
+            ui.disable();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::App;
+    fn finish(app: &mut Studio, ctx: &egui::Context) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while app.job.is_some() {
+            assert!(std::time::Instant::now() < deadline);
+            app.tick(ctx);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn save_shortcut_new_and_failed_open() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("edit.cls");
+        let mut app = Studio {
+            project_path: Some(path.clone()),
+            ..Default::default()
+        };
+        assert!(app.settings.hide_silence);
+        app.settings.hide_silence = false;
+        app.settings.enhanced = true;
+        let ctx = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut press = |app: &mut Studio, key| {
+            let input = egui::RawInput {
+                screen_rect: Some(rect(0., 0., 1130., 760.)),
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::COMMAND,
+                }],
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| app.ui(ui, &mut frame))
+                .textures_delta
+                .clear();
+        };
+
+        press(&mut app, Key::S);
+        finish(&mut app, &ctx);
+        let saved = Project::open(&path)?;
+        assert!(saved.settings.enhanced && !saved.settings.hide_silence);
+        app.restore(&ctx, Some(path.clone()), saved);
+        assert!(!app.settings.hide_silence);
+        assert!(app.saved.same_content(&app.snapshot()));
+        app.settings.color = [1, 2, 3];
+        press(&mut app, Key::N);
+        assert!(matches!(app.pending.take(), Some(Action::New)));
+        let before = app.snapshot();
+        app.proceed(&ctx, Action::Open(dir.path().join("missing.cls")));
+        finish(&mut app, &ctx);
+        assert!(app.error && app.snapshot().same_content(&before));
+        app.save_project(false, Some(Action::New));
+        finish(&mut app, &ctx);
+        assert!(app.settings.hide_silence);
+        assert!(app.project_path.is_none() && app.settings == Settings::default());
+        assert_eq!(Project::open(&path)?.settings.color, [1, 2, 3]);
+        Ok(())
+    }
+}

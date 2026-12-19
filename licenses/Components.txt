@@ -1,0 +1,20 @@
+Cartoon Lip Sync - bundled components for Windows x64
+
+Lumonopolis/lipsync-2d - offline FP32 ONNX, unmodified model bytes
+https://huggingface.co/Lumonopolis/lipsync-2d/tree/ab2160dd6fbb0886c6adee1d1fae6ef0d524ca8f
+Apache License 2.0 (Apache-2.0.txt)
+
+Silero Team - Silero VAD 6.3, ONNX 16 kHz sequence model, unmodified model bytes
+https://github.com/snakers4/silero-vad/tree/63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01
+MIT (Silero-VAD.txt)
+
+Microsoft ONNX Runtime 1.24.2 - ONNX-Runtime.txt, ONNX-ThirdPartyNotices.txt
+Microsoft DirectML 1.15.4 - DirectML-LICENSE.txt, DirectML-ThirdPartyNotices.txt
+Microsoft Visual C++ x64 Redistributable - app-local CRT components
+https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files
+
+FFmpeg static Windows build by Gyan - FFmpeg.txt and FFmpeg-build.txt
+https://www.gyan.dev/ffmpeg/builds/
+
+Rust package metadata and available license files: Rust.txt and rust/.
+Hashes of embedded models and other files: ../manifest.json.

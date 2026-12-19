@@ -1,0 +1,74 @@
+<p align="center">
+  <img src="assets/brand/smile.png" width="100" height="100" alt="Cartoon Lip Sync logo">
+</p>
+
+<h1 align="center">Cartoon Lip Sync</h1>
+
+<p align="center">
+  Turn a voice recording into a talking character on Windows.<br>
+  <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/kitten.gif" width="640" alt="A cartoon kitten demonstrating a manually timed sequence of mouth poses">
+  <br><sub>A silent loop rendered from a hand-edited Cutout timeline.</sub>
+</p>
+
+Cartoon Lip Sync picks mouth shapes from audio and lets you adjust the timing frame by frame. Add a picture, move the mouth into place and preview the animation with sound. Processing runs locally. No account, transcript or language selection is required.
+
+The editor interface is in Russian. This page includes the button labels you need to get started.
+
+## Make your first clip
+
+1. Open a recording with **Открыть аудио** or drop a WAV, MP3, OGG, FLAC or M4A file onto the window. Press **Space** to play or pause.
+2. Add a background with **+ Картинка**, or paste a picture with **Ctrl+V**. Select **Рот** (mouth) or **Фон** (background). Drag the layer to move it, a corner to scale it, or the round handle to rotate it.
+3. Choose Cutout, Pop, Ink or MouthPark. Open **Виземы** to edit the mouth shapes. Select a block and pick a replacement, or drag a boundary to adjust timing. Use the arrow keys to step through frames and **Ctrl+Z** to undo.
+4. Save the editable scene with **Ctrl+S**. Choose an output format and click the export button to render it.
+
+![Cartoon Lip Sync editor with the kitten project open](docs/images/editor.png)
+
+A `.cls` project contains the audio, picture, analysis, layer settings and manual edits. **Hidden pictures and the entire recording are still in the file.** Share an exported clip if you only want to share the result.
+
+The optional **Определение речи** switch uses Silero VAD to suppress mouth movement during pauses. **Скрывать рот в паузах** hides the mouth instead of drawing a closed pose. Music, tones and very quiet speech can affect the result. Manual edits take priority.
+
+## Export
+
+| Format | Output |
+| --- | --- |
+| MP4 | H.264 and AAC, solid background or a picture |
+| MOV | ProRes 4444 with alpha and PCM audio |
+| WebM | VP9 with alpha and Opus audio |
+| PNG | Numbered RGBA frames in a new directory, without audio |
+| DAT | MohoSwitch1 pose keys, without artwork or audio |
+
+Hide the picture layer to export just the mouth with transparency. For a PNG sequence or DAT file, set the same frame rate in the destination editor.
+
+## Build from source
+
+Use Windows x64, stable Rust with Cargo, MSVC Build Tools, the Windows SDK and FFmpeg on PATH. The SDK provides `rc.exe` for the application icon. If it is installed in a custom location, set the `RC` environment variable to its full path.
+
+Run these commands in PowerShell from the repository root. The [download script](scripts/get-models.ps1) uses curl.exe to fetch the pinned [LipSync 2D](https://huggingface.co/Lumonopolis/lipsync-2d) and [Silero VAD](https://github.com/snakers4/silero-vad) weights from their publishers. It checks SHA-256 and leaves existing files intact. Model weights are excluded from this source distribution.
+
+```powershell
+.\scripts\get-models.ps1
+cargo run --locked
+```
+
+For automated export, run the CLI with a new output path.
+
+```powershell
+cargo run --locked -- generate voice.wav outputs/voice.webm --vad --hide-silence
+cargo run --locked -- generate scene.cls outputs/frames --png-sequence
+```
+
+## Testing and packaging
+
+- `make check` runs formatting checks, Clippy, tests and a debug build.
+- `make verify-media` checks exported media with FFmpeg and ffprobe. It requires the model above and Python 3.10+.
+- `make release` builds and verifies a portable Windows ZIP locally. Both ONNX models are embedded in the EXE. Extract the entire archive and launch `CartoonLipSync.exe`. No first-run download is needed.
+
+Releases are built and published manually. See the [Makefile reference](makefile.md), [portable build guide](docs/portable.md), [CLI reference](docs/cli.md) and [project format](docs/spec/0003-project-files.md) in Russian.
+
+## License
+
+Cartoon Lip Sync is developed by **luna-park discoteque**. The original source code and artwork are available under the [MIT License](LICENSE). Third-party software, models and assets retain their own licenses. See [component notices](licenses/Components.txt) and the [MouthPark notes](assets/mouthpark/README.md).

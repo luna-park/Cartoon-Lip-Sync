@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450" viewBox="0 0 800 450">
+<rect width="800" height="450" fill="#70e6c1"/>
+<circle cx="400" cy="248" r="290" fill="#9cf0d4"/>
+<g fill="#eaffeb"><path id="glint" d="M92 93 Q95 117 113 118 Q95 122 92 143 Q88 122 71 118 Q89 114 92 93Z"/>
+<use href="#glint" x="577" y="188"/><use href="#glint" transform="translate(590 -14) scale(.83)"/>
+<circle cx="156" cy="231" r="6"/><circle cx="726" cy="171" r="7"/><circle cx="65" cy="310" r="8"/></g>
+<g stroke="#232236" stroke-linecap="round" stroke-linejoin="round" stroke-width="9">
+<path fill="#ed9043" d="M218 450Q233 306 337 306H467Q586 320 591 450Z"/>
+<path fill="#ffa34d" d="M212 167Q187 65 212 32Q235 20 307 92Q397 61 492 92Q559 22 588 32Q615 55 588 167C699 283 593 382 400 382S101 289 212 167Z"/>
+<path id="ear" fill="#ff7974" stroke-width="5" d="M239 136Q224 93 231 65Q243 61 280 108Z"/>
+<use href="#ear" transform="translate(800 0) scale(-1 1)"/>
+<g fill="#df662a" stroke="none">
+<path d="M348 86L372 82Q367 161 348 86M385 81H415Q401 184 385 81M429 82L453 86Q432 160 429 82Z"/>
+<path id="stripe" d="M179 236Q264 251 177 260L179 236M183 278Q273 275 193 300Z"/>
+<use href="#stripe" transform="translate(800 0) scale(-1 1)"/></g>
+<path fill="#fff0cb" stroke="none" d="M255 327C239 277 301 271 341 247Q400 200 459 247C499 271 561 277 545 327Q491 377 400 377Q306 378 255 327"/>
+<g id="face">
+<ellipse cx="311" cy="205" rx="43" ry="49" fill="#fffdf3"/>
+<ellipse cx="321" cy="209" rx="29" ry="36" fill="#232236" stroke="none"/>
+<circle cx="330" cy="195" r="10" fill="#fff" stroke="none"/>
+<path fill="none" stroke-width="8" d="M268 149Q283 132 304 135"/>
+<path fill="none" stroke-width="6" d="M250 255L153 235M247 274L143 288M252 290L173 325"/>
+<g fill="#8b462f" stroke="none"><circle cx="299" cy="275" r="4"/><circle cx="314" cy="268" r="4"/><circle cx="316" cy="287" r="4"/></g>
+</g>
+<use href="#face" transform="translate(800 0) scale(-1 1)"/>
+<path fill="#ff7272" stroke-width="7" d="M380 239Q400 232 420 239Q427 245 400 263Q373 245 380 239Z"/>
+<path fill="#232236" d="M0 413H800V451H0Z"/>
+<g id="paw"><path fill="#fff0cb" d="M206 429C170 426 179 360 245 359S327 424 290 429Z"/><path fill="none" stroke-width="7" d="M224 419V402M264 419V402"/></g>
+<use href="#paw" transform="translate(800 0) scale(-1 1)"/>
+</g></svg>

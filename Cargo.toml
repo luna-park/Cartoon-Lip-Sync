@@ -1,0 +1,25 @@
+[package]
+name = "cartoon-lipsync"
+version = "0.5.0"
+edition = "2024"
+license = "MIT"
+description = "Offline cartoon lip sync editor for Windows with frame-by-frame viseme editing"
+
+[features]
+portable = []
+
+[dependencies]
+anyhow = "1"
+serde = {version = "1", features = ["derive"]}
+serde_json = "1"
+image = {version = "0.25", default-features = false, features = ["png", "jpeg"]}
+arboard = "3.7"
+rustfft = "6"
+ort = "=2.0.0-rc.12"
+
+eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "glow", "x11"] }
+rfd = "0.17"
+rodio = { version = "0.21.1", default-features = false, features = ["playback"] }
+tiny-skia = "0.11"
+tempfile = "3"
+zip = { version = "6", default-features = false, features = ["deflate"] }

@@ -1,0 +1,14 @@
+/target/
+/tasks/
+/.agents/env-setup-progress.md
+/.local/
+/.codex/
+.env*
+/fixtures/local/
+/models/*
+/outputs/
+*.onnx
+!/models/LICENSE.silero-vad.txt
+*.cls
+*.key
+*.pem

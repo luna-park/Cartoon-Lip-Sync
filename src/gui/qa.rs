@@ -1,0 +1,239 @@
+//! In-process editor QA. No native file picker, system clipboard or desktop input.
+use super::*;
+use crate::{
+    picture::{Fit, Picture},
+    placement::Placement,
+};
+use anyhow::Context as _;
+use eframe::App;
+use egui::{Context, Event, PointerButton, RawInput};
+use std::fs;
+
+pub(super) fn drag(ctx: &Context, app: &mut Studio, a: Pos2, b: Pos2) {
+    let mut frame = eframe::Frame::_new_kittest();
+    for (pt, state) in [(a, None), (a, Some(true)), (b, None), (b, Some(false))] {
+        let mut events = vec![Event::PointerMoved(pt)];
+        if let Some(pressed) = state {
+            events.push(Event::PointerButton {
+                pos: pt,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+        }
+        let input = RawInput {
+            screen_rect: Some(rect(0., 0., 1130., 760.)),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+        output.textures_delta.clear();
+    }
+}
+
+fn click(ctx: &Context, app: &mut Studio, x: f32, y: f32) {
+    let point = pos2(x, y);
+    drag(ctx, app, point, point);
+}
+
+#[test]
+fn gestures_preserve_inactive_layer_and_export_snapshot() {
+    let ctx = Context::default();
+    let mut app = Studio::default();
+    app.set_picture(
+        &ctx,
+        Picture::from_rgba(image::RgbaImage::new(100, 100)).unwrap(),
+    );
+    let center = pos2(407., 369.);
+    drag(&ctx, &mut app, center, pos2(475., 369.));
+    let bg = app.visible_photo().unwrap().picture.placement;
+    assert!((bg.x - 60.).abs() < 0.1);
+    click(&ctx, &mut app, 100., 99.);
+    assert!(app.layer == Layer::Mouth);
+
+    // Bottom-right corner at 100%, then the rotation handle at 50%.
+    let corner = vec2(144., 105.) * (382. / 270.);
+    drag(&ctx, &mut app, center + corner, center + corner * 0.5);
+    let radius = corner.y * 0.5 + 24.;
+    drag(
+        &ctx,
+        &mut app,
+        center - vec2(0., radius),
+        center + vec2(radius, 0.),
+    );
+    drag(&ctx, &mut app, center, center + vec2(0., 38.2));
+    let (settings, photo) = app.export_snapshot();
+    let mouth = settings.placement;
+    assert!((mouth.angle - 90.).abs() < 0.01 && (mouth.scale - 50.).abs() < 0.01);
+    assert!((mouth.x - 50.).abs() < 0.01 && (mouth.y - 60.).abs() < 0.01);
+    assert_eq!(photo.as_ref().unwrap().placement, bg);
+
+    click(&ctx, &mut app, 160., 99.);
+    click(&ctx, &mut app, 740., 146.);
+    let (after, reset) = app.export_snapshot();
+    assert_eq!(after.placement, mouth);
+    assert_eq!(reset.unwrap().placement, Placement::default());
+    assert_eq!(photo.unwrap().placement, bg);
+    click(&ctx, &mut app, 700., 99.);
+    assert!(app.export_snapshot().1.is_none());
+    click(&ctx, &mut app, 740., 146.);
+    assert_eq!(app.settings.placement, Placement::default());
+}
+
+// Only the test executable accepts a scene recipe. The normal CLI remains unchanged.
+#[derive(serde::Deserialize)]
+struct Scene {
+    audio: PathBuf,
+    picture: PathBuf,
+    size: [u32; 2],
+    mouth: [f32; 4],
+    background: [f32; 4],
+    cover: bool,
+    visible: bool,
+    transparent: bool,
+    hide_silence: bool,
+    #[serde(default)]
+    manual: bool,
+}
+fn placement([x, y, scale, angle]: [f32; 4]) -> Placement {
+    assert!((0.0..=100.0).contains(&x) && (0.0..=100.0).contains(&y));
+    assert!((Placement::MIN..=Placement::MAX).contains(&scale) && angle.is_finite());
+    Placement { x, y, scale, angle }
+}
+
+#[test]
+#[ignore = "run with make verify-media and a fresh QA directory"]
+fn export_scene() -> Result<()> {
+    let dir = PathBuf::from(std::env::var_os("CARTOON_QA_DIR").context("missing CARTOON_QA_DIR")?);
+    let scene: Scene = serde_json::from_slice(&fs::read(dir.join("scene.json"))?)?;
+    assert!(
+        scene
+            .size
+            .iter()
+            .all(|n| (64..=1920).contains(n) && n % 2 == 0)
+    );
+    let clip = Clip::load(scene.audio, false)?;
+    let mut app = Studio::default();
+    let mut bg = Picture::open(&scene.picture)?;
+    bg.placement = placement(scene.background);
+    bg.fit = if scene.cover {
+        Fit::Cover
+    } else {
+        Fit::Contain
+    };
+    let ctx = Context::default();
+    app.set_picture(&ctx, bg);
+    app.settings = Settings {
+        width: scene.size[0],
+        height: scene.size[1],
+        placement: placement(scene.mouth),
+        format: if scene.transparent {
+            Format::Mov
+        } else {
+            Format::Mp4
+        },
+        hide_silence: scene.hide_silence,
+        ..Default::default()
+    };
+    if !scene.visible {
+        click(&ctx, &mut app, 700., 99.);
+    }
+    app.install_clip(Some(Arc::new(clip)), 0.);
+    if scene.manual {
+        let samples = app.clip.as_ref().unwrap().stereo.len() / 2;
+        for (start, pose) in [(0, Some(Pose::Open)), (3, Some(Pose::Closed)), (6, None)] {
+            app.edits
+                .assign(start..start + 3, app.settings.fps, samples, Some(pose));
+        }
+        app.refresh_timeline(app.settings, true);
+    }
+    let project = dir.join("scene.cls");
+    app.snapshot().save(&project)?;
+    let loaded = Project::open(&project)?;
+    assert_eq!(loaded.settings, app.settings);
+    assert_eq!(
+        loaded.photo.as_ref().unwrap().pixels.data(),
+        app.photo.as_ref().unwrap().picture.pixels.data()
+    );
+    let saved_clip = loaded.clip.as_ref().unwrap();
+    assert_eq!(saved_clip.stereo, app.clip.as_ref().unwrap().stereo);
+    assert_eq!(loaded.edits, app.edits);
+    assert_eq!(
+        saved_clip.edited_timeline(loaded.settings, &loaded.edits),
+        app.timeline
+    );
+    if scene.hide_silence {
+        let filtered = saved_clip.reanalyze(true)?;
+        assert!(filtered.filtered);
+        assert_eq!(filtered.stereo, saved_clip.stereo);
+    }
+    let mut restored = Studio::default();
+    restored.restore(&ctx, Some(project), loaded);
+    assert_eq!(restored.timeline, app.timeline);
+    let clip = restored.clip.as_ref().unwrap();
+    let (settings, photo) = restored.export_snapshot();
+    assert_eq!(photo.is_some(), scene.visible);
+    let out = dir.join(format!("scene.{}", settings.extension()));
+    clip.export(&out, settings, photo.as_ref(), &restored.edits)
+}
+
+#[test]
+#[ignore = "set CLS_VAD_INPUT and a fresh CLS_VAD_DIR for end-to-end testing"]
+fn toggle_speech_detection() -> Result<()> {
+    let source = PathBuf::from(std::env::var_os("CLS_VAD_INPUT").context("missing input")?);
+    let dir = PathBuf::from(std::env::var_os("CLS_VAD_DIR").context("missing output folder")?);
+    fs::create_dir(&dir)?;
+    let ctx = Context::default();
+    let mut app = Studio::default();
+    let wait = |app: &mut Studio| -> Result<()> {
+        let start = std::time::Instant::now();
+        while app.job.is_some() {
+            anyhow::ensure!(start.elapsed() < Duration::from_secs(90), "timeout");
+            app.tick(&ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        anyhow::ensure!(!app.error, "{}", app.status);
+        Ok(())
+    };
+    app.filter = true;
+    app.open(source);
+    wait(&mut app)?;
+    assert!(!app.settings.detect_speech && !app.clip.as_ref().unwrap().has_vad());
+    let before = app.snapshot();
+    let old = app.timeline.clone();
+    click(&ctx, &mut app, 838., 270.);
+    wait(&mut app)?;
+    assert!(app.settings.detect_speech && app.clip.as_ref().unwrap().has_vad());
+    assert_eq!(before.position, app.position);
+    assert_eq!(before.edits, app.edits);
+    let new = app.timeline.clone();
+    click(&ctx, &mut app, 76., 722.);
+    assert!(!app.settings.detect_speech && app.timeline == old);
+    click(&ctx, &mut app, 188., 722.);
+    assert!(app.settings.detect_speech && app.timeline == new);
+    let path = dir.join("on.cls");
+    app.snapshot().save(&path)?;
+    let mut reopened = Studio::default();
+    reopened.open(path);
+    wait(&mut reopened)?;
+    assert!(reopened.settings.detect_speech && reopened.timeline == new);
+    assert_eq!(
+        reopened.clip.as_ref().unwrap().stereo,
+        app.clip.as_ref().unwrap().stereo
+    );
+    click(&ctx, &mut reopened, 838., 270.);
+    assert!(!reopened.settings.detect_speech && reopened.timeline == old);
+    click(&ctx, &mut reopened, 838., 270.);
+    assert!(reopened.job.is_none() && reopened.timeline == new);
+    let names = |v: &[Option<Pose>]| v.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>();
+    fs::write(
+        dir.join("frames.json"),
+        serde_json::to_vec(&serde_json::json!({"off":names(&old),"on":names(&new)}))?,
+    )?;
+    println!(
+        "frames {} changed {}",
+        old.len(),
+        old.iter().zip(&new).filter(|(l, r)| l != r).count()
+    );
+    Ok(())
+}
