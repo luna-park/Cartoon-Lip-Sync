@@ -34,7 +34,7 @@ if ($LASTEXITCODE) { throw 'Export failed' }
 & $app -V
 ```
 
-Команда печатает название и версию собранного EXE, например `Cartoon Lip Sync v0.5.1`, и возвращает 0. Окно не открывается, файл модели и FFmpeg не требуются. Короткий флаг пишется с заглавной V. После смены ветки сверяй [версию и хеш файла](build-signal.md#проверка-версии-перед-выпуском).
+Команда печатает название и версию собранного EXE, например `Cartoon Lip Sync v0.6.0`, и возвращает 0. Окно не открывается, файл модели и FFmpeg не требуются. Короткий флаг пишется с заглавной V. После смены ветки сверяй [версию и хеш файла](build-signal.md#проверка-версии-перед-выпуском).
 
 `& $app --help` и `& $app -h` выводят справку по `gui` и `generate` и параметры генерации без открытия окна, загрузки модели или создания файлов. Флаг можно передать после имени команды, например `& $app generate --help`. Справка возвращает код 0. Неизвестная команда возвращает ненулевой код и подсказку в stderr.
 
@@ -50,13 +50,13 @@ if ($LASTEXITCODE) { throw 'Export failed' }
 & $app generate $audio outputs/voice.dat --fps=25
 & $app generate $audio outputs/transparent.mov --cutout --enhance --hide-silence --fps=30
 & $app generate $audio outputs/vertical.mp4 --mouthpark --size=720x1280 --filter
-& $app generate $audio outputs/square.mp4 --ink --size=1080x1080 --color=FFD8A9
+& $app generate $audio outputs/square.mp4 --comic --size=1080x1080 --color=FFD8A9
 ```
 
 | Аргумент | Назначение |
 |---|---|
 | `generate AUDIO OUTPUT` | Расширение результата определяет формат для файлов `.mp4`, `.mov`, `.webm` и `.dat`. Недостающие родительские каталоги создаются автоматически. |
-| `--cutout`, `--pop`, `--ink`, `--mouthpark` | Выбери один набор. Без флага используется Cutout. |
+| `--cutout`, `--toon`, `--comic`, `--mouthpark` | Выбери один набор. Без флага используется Cutout. Старые флаги `--pop` и `--ink` включают Toon и Comic соответственно. |
 | `--png-sequence` | OUTPUT задаёт новую папку. Нумерация PNG начинается с 000001, звук не записывается. |
 | `--vad` | [Определение речи](../README.ru.md#определение-речи) через Silero. В паузах рот закрывается или скрывается с `--hide-silence`. Для .cls действует сохранённая настройка. |
 | `--filter` | Срез частот ниже 120 Гц для анализа. |

@@ -6,7 +6,7 @@
 
 <p align="center">
   Turn a voice recording into a talking character on Windows.<br>
-  <a href="https://github.com/luna-park/Cartoon-Lip-Sync/releases/tag/v0.5.1">Download v0.5.1 for Windows x64</a> · <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
+  <a href="https://github.com/luna-park/Cartoon-Lip-Sync/releases/tag/v0.6.0">Download v0.6.0 for Windows x64</a> · <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
 </p>
 
 <p align="center">
@@ -16,13 +16,13 @@
 
 Cartoon Lip Sync picks mouth shapes from audio and lets you adjust the timing frame by frame. Add a picture, move the mouth into place and preview the animation with sound. Processing runs locally. No account, transcript or language selection is required.
 
-Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releases/download/v0.5.1/CartoonLipSync-0.5.1-win64.zip), extract the whole folder, then run `CartoonLipSync.exe`. No installation or first-run download is required. The interface is in English. A [Russian guide](README.ru.md) is also available.
+Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releases/download/v0.6.0/CartoonLipSync-0.6.0-win64.zip), extract the whole folder, then run `CartoonLipSync.exe`. No installation or first-run download is required. The interface is in English. A [Russian guide](README.ru.md) is also available.
 
 ## Make your first clip
 
 1. Open a recording with **Open audio** or drop a WAV, MP3, OGG, FLAC or M4A file onto the window. Press **Space** to play or pause.
 2. Add a background with **+ Image**, or paste a picture with **Ctrl+V**. Select **Mouth** or **Image**. Drag the layer to move it, a corner to scale it, or the round handle to rotate it.
-3. Choose Cutout, Pop, Ink or MouthPark. Open **Visemes** to edit the mouth shapes. Select a block and pick a replacement, or drag a boundary to adjust timing. Use the arrow keys to step through frames and **Ctrl+Z** to undo.
+3. Choose Cutout (default), Toon, Comic or MouthPark. Older projects using Pop or Ink now open with Toon or Comic respectively. Open **Visemes** to edit the mouth shapes. Select a block and pick a replacement, or drag a boundary to adjust timing. Use the arrow keys to step through frames and **Ctrl+Z** to undo.
 4. Save the editable scene with **Ctrl+S**. Choose an output format and click the export button to render it.
 
 ![Cartoon Lip Sync editor with the kitten project open](docs/images/editor.png)

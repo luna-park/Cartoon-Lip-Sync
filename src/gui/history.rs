@@ -222,7 +222,7 @@ mod tests {
         key(&mut app, &ctx, Key::Z, false);
         click(&mut app, &ctx, 897., 188.);
         key(&mut app, &ctx, Key::Y, false);
-        assert!(app.settings.hide_silence && app.settings.style == Style::Ink);
+        assert!(app.settings.hide_silence && app.settings.style == Style::Comic);
         assert!(app.history.future.is_empty());
     }
 

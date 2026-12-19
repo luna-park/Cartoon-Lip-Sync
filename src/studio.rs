@@ -207,36 +207,28 @@ impl Clip {
     pub fn frames(&self, fps: usize) -> usize {
         (self.stereo.len() * fps).div_ceil(96000)
     }
-    fn pose(&self, frame: usize, fps: usize, style: Style) -> Pose {
+    fn pose(poses: &[Pose], frame: usize, fps: usize) -> Pose {
         if frame == 0 {
             return Pose::Rest;
         }
-        let poses = if style.uses_refined_poses() {
-            &self.mouthpark
-        } else {
-            &self.poses
-        };
         poses[((2 * frame + 1) * 50 / (2 * fps)).min(poses.len() - 1)]
     }
     pub fn timeline(&self, settings: Settings) -> Vec<Option<Pose>> {
         let fps = settings.fps;
         let mut frames: Vec<_> = (0..self.frames(fps))
-            .map(|i| self.pose(i, fps, settings.style))
+            .map(|i| Self::pose(&self.mouthpark, i, fps))
             .collect();
         if settings.enhanced {
             // Detect runs before splitting B into consonant-specific drawings.
-            if settings.style.uses_refined_poses() {
-                let mut base: Vec<_> = (0..frames.len())
-                    .map(|i| self.pose(i, fps, Style::Pop))
-                    .collect();
-                crate::articulation::enhance(&mut base, &self.stereo, fps, &self.transitions);
-                for (pose, enhanced) in frames.iter_mut().zip(base) {
-                    if enhanced == Pose::Closed {
-                        *pose = Pose::Closed;
-                    }
+
+            let mut base: Vec<_> = (0..frames.len())
+                .map(|i| Self::pose(&self.poses, i, fps))
+                .collect();
+            crate::articulation::enhance(&mut base, &self.stereo, fps, &self.transitions);
+            for (pose, enhanced) in frames.iter_mut().zip(base) {
+                if enhanced == Pose::Closed {
+                    *pose = Pose::Closed;
                 }
-            } else {
-                crate::articulation::enhance(&mut frames, &self.stereo, fps, &self.transitions);
             }
         }
         let mut frames: Vec<_> = frames.into_iter().map(Some).collect();
@@ -445,8 +437,8 @@ pub fn generate(args: &[PathBuf]) -> Result<()> {
         let flag = opt.to_str().context("invalid option")?;
         match flag {
             "--png-sequence" => {}
-            "--pop" => s.style = Style::Pop,
-            "--ink" => s.style = Style::Ink,
+            "--toon" | "--pop" => s.style = Style::Toon,
+            "--comic" | "--ink" => s.style = Style::Comic,
             "--mouthpark" => s.style = Style::MouthPark,
             "--cutout" => s.style = Style::Cutout,
             "--filter" => filter = true,
@@ -542,10 +534,10 @@ mod tests {
         };
         for fps in [24, 25, 30, 60] {
             assert_eq!(clip.frames(fps), fps + 1);
-            assert_eq!(clip.pose(fps, fps, Style::Pop), crate::SHAPES[50 % 9]);
+            assert_eq!(Clip::pose(&clip.poses, fps, fps), crate::SHAPES[50 % 9]);
         }
-        assert_eq!(clip.pose(1, 24, Style::Pop), Pose::E);
-        assert_eq!(clip.pose(1, 60, Style::Pop), Pose::Closed);
+        assert_eq!(Clip::pose(&clip.poses, 1, 24), Pose::E);
+        assert_eq!(Clip::pose(&clip.poses, 1, 60), Pose::Closed);
     }
 
     #[test]
@@ -553,8 +545,8 @@ mod tests {
         let mut clip = Clip::test_clip();
         clip.poses.fill(Pose::Open);
         for fps in [24, 25, 30, 60] {
-            assert_eq!(clip.pose(0, fps, Style::Pop), Pose::Rest);
-            assert_eq!(clip.pose(1, fps, Style::Pop), Pose::Open);
+            assert_eq!(Clip::pose(&clip.poses, 0, fps), Pose::Rest);
+            assert_eq!(Clip::pose(&clip.poses, 1, fps), Pose::Open);
         }
     }
     #[test]
@@ -585,7 +577,7 @@ mod tests {
         clip.stereo[48000..52320].fill(0.01);
         clip.stereo[86400..].fill(0.);
         clip.transitions = vec![52];
-        for style in [Style::Pop, Style::Ink, Style::MouthPark, Style::Cutout] {
+        for style in [Style::Toon, Style::Comic, Style::MouthPark, Style::Cutout] {
             for fps in [24, 25, 30, 60] {
                 for enhanced in [true, false] {
                     let settings = Settings {
@@ -662,7 +654,7 @@ mod tests {
     #[test]
     fn green_screen_default_preserves_overrides_and_alpha() {
         let mut settings = Settings::default();
-        for style in [Style::Pop, Style::Ink, Style::MouthPark, Style::Cutout] {
+        for style in [Style::Toon, Style::Comic, Style::MouthPark, Style::Cutout] {
             settings.style = style;
             let rgba = crate::art::draw(Pose::Rest, style, 320, 180, settings.background());
             assert_eq!(&rgba[..4], &[0, 255, 0, 255]);
@@ -690,7 +682,7 @@ mod tests {
         }
         clip.stereo[81600..].fill(0.);
         clip.stereo.extend([0., 0.]);
-        for style in [Style::Cutout, Style::MouthPark, Style::Ink, Style::Pop] {
+        for style in [Style::Cutout, Style::MouthPark, Style::Comic, Style::Toon] {
             for fps in [24, 25, 30, 60] {
                 for enhanced in [false, true] {
                     let settings = Settings {

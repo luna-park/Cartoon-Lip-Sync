@@ -554,24 +554,38 @@ mod tests {
             .split_once("```")
             .unwrap()
             .0;
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("example.cls");
-        let mut zip = ZipWriter::new(File::create(&path)?);
-        let opts = SimpleFileOptions::default();
-        zip.start_file("project.json", opts)?;
-        zip.write_all(example.as_bytes())?;
-        zip.start_file("stereo.f32le", opts)?;
-        zip.write_all(&[0; 15360])?;
-        zip.start_file("photo.rgba", opts)?;
-        zip.write_all(&[128, 0, 0, 128])?;
-        zip.finish()?;
-        let p = Project::open(&path)?;
-        assert_eq!(p.clip.as_ref().unwrap().duration(), 0.04);
-        assert_eq!(
-            p.clip.as_ref().unwrap().mouthpark,
-            [Pose::Rest, Pose::Medium]
-        );
-        assert!(p.visible && !p.editing_photo);
+        use crate::art::Style;
+        for (stored, expected) in [
+            ("Cutout", Style::Cutout),
+            ("Pop", Style::Toon),
+            ("Ink", Style::Comic),
+            ("Toon", Style::Toon),
+            ("Comic", Style::Comic),
+        ] {
+            let example = example.replace("Cutout", stored);
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("example.cls");
+            let mut zip = ZipWriter::new(File::create(&path)?);
+            let opts = SimpleFileOptions::default();
+            zip.start_file("project.json", opts)?;
+            zip.write_all(example.as_bytes())?;
+            zip.start_file("stereo.f32le", opts)?;
+            zip.write_all(&[0; 15360])?;
+            zip.start_file("photo.rgba", opts)?;
+            zip.write_all(&[128, 0, 0, 128])?;
+            zip.finish()?;
+            let p = Project::open(&path)?;
+            assert_eq!(p.clip.as_ref().unwrap().duration(), 0.04);
+            assert_eq!(
+                p.clip.as_ref().unwrap().mouthpark,
+                [Pose::Rest, Pose::Medium]
+            );
+            assert!(p.visible && !p.editing_photo);
+            assert_eq!(p.settings.style, expected);
+            let saved = dir.path().join("saved.cls");
+            p.save(&saved)?;
+            assert_eq!(Project::open(&saved)?.settings.style, expected);
+        }
         Ok(())
     }
     #[test]

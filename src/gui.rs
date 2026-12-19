@@ -297,10 +297,10 @@ impl Studio {
         label(ui, x, 152., 14., MUTED, "Mouth style");
         let previous = self.settings;
         for (name, style, left, width) in [
-            ("Pop", Style::Pop, 0., 44.),
-            ("Ink", Style::Ink, 49., 39.),
-            ("MouthPark", Style::MouthPark, 93., 91.),
-            ("Cutout", Style::Cutout, 189., 67.),
+            ("Toon", Style::Toon, 0., 48.),
+            ("Comic", Style::Comic, 52., 57.),
+            ("MouthPark", Style::MouthPark, 113., 82.),
+            ("Cutout", Style::Cutout, 199., 57.),
         ] {
             if button(
                 ui,
@@ -791,7 +791,7 @@ fn switches_and_waveform_accept_pointer_input() {
     click(&mut app, pos2(962., 188.));
     assert!(app.settings.style == Style::MouthPark);
     click(&mut app, pos2(897., 188.));
-    assert!(app.settings.style == Style::Ink);
+    assert!(app.settings.style == Style::Comic);
     click(&mut app, pos2(900., 564.));
     assert_eq!(app.settings.format, Format::Mov);
     for (x, format) in [

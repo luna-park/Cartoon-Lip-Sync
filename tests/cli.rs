@@ -37,6 +37,8 @@ fn help_and_invalid_commands_share_usage() {
         "--vad",
         "--enhance",
         "--hide-silence",
+        "--toon",
+        "--comic",
         "--pop",
         "--ink",
         "--mouthpark",
