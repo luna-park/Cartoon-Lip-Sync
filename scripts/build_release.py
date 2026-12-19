@@ -1,4 +1,6 @@
 """Build the standalone Windows x64 distribution. Only packaging requires Python."""
+import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -121,9 +123,11 @@ def package_notices(folder, packages, put):
     (folder / "licenses/Rust.txt").write_text("\n".join(notices) + "\n", encoding="utf-8")
 
 
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True, encoding="utf-8").strip()
+
+
 def git_state():
-    def git(*args):
-        return subprocess.check_output(["git", *args], cwd=ROOT, text=True, encoding="utf-8").strip()
     return dict(commit=git("rev-parse", "HEAD"), dirty=bool(git("status", "--porcelain", "-uall")))
 
 
@@ -312,8 +316,62 @@ def output_directory():
     return Path(os.environ.get("CLS_RELEASE_DIR", ROOT / "outputs/releases"))
 
 
+def check_candidate(archive, version, revision, branch):
+    require(branch == "main" and not revision["dirty"], "Publication requires a clean main branch")
+    require(archive.name == f"CartoonLipSync-{version}-win64.zip", "wrong release filename")
+    checksum = archive.with_suffix(".zip.sha256")
+    sha = digest(archive)
+    require(checksum.read_text(encoding="ascii").splitlines() == [f"{sha}  {archive.name}"],
+            "invalid release checksum or filename")
+    with zipfile.ZipFile(archive) as z:
+        manifest = json.loads(z.read("manifest.json"))
+        require(manifest["version"] == version and manifest["git"] == revision
+                and manifest["platform"] == TARGET and manifest["embedded_models"] == MODELS,
+                "release metadata mismatch")
+        files = manifest["files"]
+        names = z.namelist()
+        require(len(names) == len(set(n.casefold() for n in names))
+                and set(names) == set(files) | {"manifest.json"}
+                and "manifest.json" not in files
+                and {APP, "ffmpeg.exe", *CRT_FILES, "DirectML.dll", "README.txt", "README.ru.txt",
+                     "licenses/license-coverage.json"} <= set(files),
+                "unexpected release contents")
+        for name, expected in files.items():
+            data = z.read(name)
+            require(hashlib.sha256(data).hexdigest() == expected, f"invalid archive entry {name}")
+            if name == APP:
+                check_paths(data)
+                check_windowed(data)
+                for model, fingerprint in MODELS.items():
+                    weights = (ROOT / "models" / model).read_bytes()
+                    require(hashlib.sha256(weights).hexdigest() == fingerprint and weights in data,
+                            f"unexpected embedded model: {model}")
+    return sha, digest(checksum)
+
+
+def preflight(archive):
+    revision = git_state()
+    branch = git("branch", "--show-current")
+    meta = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--no-deps", "--locked", "--offline", "--format-version", "1"], cwd=ROOT))
+    version = next(p["version"] for p in meta["packages"] if p["name"] == "cartoon-lipsync")
+    tag = f"v{version}"
+    if git("tag", "--list", tag):
+        require(git("rev-parse", f"refs/tags/{tag}^{{commit}}") == revision["commit"], "tag mismatch")
+    sha, sidecar = check_candidate(archive, version, revision, branch)
+    require(git_state() == revision and git("branch", "--show-current") == branch,
+            "checkout changed during verification")
+    print(f"{tag} {revision['commit']}\nZIP SHA-256 {sha}\nChecksum file SHA-256 {sidecar}")
+
+
 def main():
     require(os.name == "nt", "Windows x64 MSVC is required")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-release", type=Path, metavar="ZIP",
+                        help="verify an existing local release before manual publication")
+    args = parser.parse_args()
+    if args.check_release:
+        return preflight(args.check_release)
     os.chdir(ROOT)
     require(f"host: {TARGET}" in subprocess.check_output(["rustc", "-vV"], text=True), "wrong host")
     for name, expected in MODELS.items():
@@ -349,5 +407,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, TypeError, struct.error, zipfile.BadZipFile, subprocess.SubprocessError) as error:
         sys.exit(f"Release failed: {error}")

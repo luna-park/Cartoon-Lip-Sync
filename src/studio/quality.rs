@@ -35,16 +35,8 @@ fn sample() -> Result<()> {
     let reference = std::env::var_os("CLS_REFERENCE").filter(|p| !p.is_empty());
     let output = PathBuf::from(std::env::var_os("CLS_RESULT").context("missing output")?);
     let mut runs = Vec::new();
-    let vad = if let Some(model) = std::env::var_os("CLS_VAD").filter(|p| !p.is_empty()) {
-        let start = Instant::now();
-        let model = Path::new(&model);
-        let raw = vad::predict(model, &decode(&path, true, false)?)?;
-        let filtered = vad::predict(model, &decode(&path, true, true)?)?;
-        ensure!(raw.len() == filtered.len(), "VAD length mismatch");
-        Some((raw, filtered, start.elapsed().as_secs_f64() * 1000.))
-    } else {
-        None
-    };
+    let model = std::env::var_os("CLS_VAD").filter(|p| !p.is_empty());
+    let mut vad = None;
     let preview_settings = Settings {
         width: 480,
         height: 270,
@@ -85,30 +77,41 @@ fn sample() -> Result<()> {
             tracks.insert(name.into(), serde_json::to_value(visible)?);
         }
         let mut demo = None;
-        if let Some((raw, filtered, _)) = &vad
+        if let Some(model) = &model
             && profile != "denoise"
         {
-            let poses = clip.timeline(Settings::default());
-            for (mode, strict) in [("strict", true), ("vad", false)] {
-                let scores = if profile == "hp" { filtered } else { raw };
-                let mask = vad::mask(scores, frames, strict);
+            if vad.is_none() {
+                let start = Instant::now();
+                let scores = vad::predict(Path::new(model), &clip.analysis_pcm(true)?)?;
+                vad = Some((scores, start.elapsed().as_secs_f64() * 1000.));
+            }
+            let scores = &vad.as_ref().unwrap().0;
+            clip.store_vad(scores)?;
+            let settings = Settings {
+                detect_speech: true,
+                ..Default::default()
+            };
+            for (mode, poses) in [
+                ("strict", clip.timeline(Settings::default())),
+                ("vad", clip.timeline(settings)),
+            ] {
+                let mut poses = poses;
+                if mode == "strict" {
+                    for (pose, silent) in poses.iter_mut().zip(vad::mask(scores, frames, true)) {
+                        if silent {
+                            *pose = None;
+                        }
+                    }
+                }
                 let visible: Vec<_> = poses
                     .iter()
-                    .zip(&mask)
-                    .map(|(p, &off)| {
-                        if off {
-                            None
-                        } else {
-                            p.map(|pose| output::moho_name(Some(pose)))
-                        }
-                    })
+                    .map(|p| p.map(|pose| output::moho_name(Some(pose))))
                     .collect();
                 tracks.insert(mode.into(), serde_json::to_value(visible)?);
                 if profile == "hp"
-                    && !strict
+                    && mode == "vad"
                     && let Some(dir) = std::env::var_os("CLS_PREVIEW").filter(|p| !p.is_empty())
                 {
-                    clip.vad.set(vad::pauses(scores, false)).expect("new clip");
                     let s = Settings {
                         detect_speech: true,
                         ..preview_settings
@@ -164,8 +167,7 @@ fn sample() -> Result<()> {
             );
         }
     }
-    let vad =
-        vad.map(|(raw, hp, elapsed)| serde_json::json!({"original":raw,"hp":hp,"load_ms":elapsed}));
+    let vad = vad.map(|(hp, elapsed)| serde_json::json!({"hp":hp,"load_ms":elapsed}));
     let file = fs::File::create_new(output)?;
     serde_json::to_writer(
         file,

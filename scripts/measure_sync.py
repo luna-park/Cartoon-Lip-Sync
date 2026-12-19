@@ -133,7 +133,7 @@ def summary(report):
     if report.get("vad_model"):
         lines += ["", "## Дополнительное действие VAD на исходных записях", "",
                   "Сравнение с тем же трактом без VAD. Прочерк означает отсутствие PGO.",
-                  "Время VAD включает оба анализа и декодирование, указано отдельно от загрузки выше.", "",
+                  "Время VAD включает один анализ с фильтром 120 Гц и декодирование, указано отдельно от загрузки выше.", "",
                   "| Запись | Режим | Убрано на rest | Потеряно в речи | Изменено всего | VAD, мс |",
                   "|---|---|---:|---:|---:|---:|"]
         for name, case in report["cases"].items():
@@ -193,7 +193,7 @@ def main():
     version = subprocess.check_output(["ffmpeg", "-version"], text=True).splitlines()[0]
     run = Path(tempfile.mkdtemp(dir=parent, prefix="run-"))
     print(run, flush=True)
-    report = dict(status="failed", vad_model=VAD_SHA if args.vad else None, fps=FPS, tolerance=WINDOW, model=digest(MODEL),
+    report = dict(status="failed", vad_input="editor-pcm-hp120" if args.vad else None, vad_model=VAD_SHA if args.vad else None, fps=FPS, tolerance=WINDOW, model=digest(MODEL),
                   script=digest(Path(__file__)), ffmpeg=version,
                   runner=digest(runner), cases={})
     try:

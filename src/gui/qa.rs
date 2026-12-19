@@ -183,6 +183,18 @@ fn toggle_speech_detection() -> Result<()> {
     let source = PathBuf::from(std::env::var_os("CLS_VAD_INPUT").context("missing input")?);
     let dir = PathBuf::from(std::env::var_os("CLS_VAD_DIR").context("missing output folder")?);
     fs::create_dir(&dir)?;
+    for filtered in [false, true] {
+        check_speech_toggle(
+            source.clone(),
+            dir.join(if filtered { "hp" } else { "original" }),
+            filtered,
+        )?;
+    }
+    Ok(())
+}
+
+fn check_speech_toggle(source: PathBuf, dir: PathBuf, filtered: bool) -> Result<()> {
+    fs::create_dir(&dir)?;
     let ctx = Context::default();
     let mut app = Studio::default();
     let wait = |app: &mut Studio| -> Result<()> {
@@ -195,9 +207,10 @@ fn toggle_speech_detection() -> Result<()> {
         anyhow::ensure!(!app.error, "{}", app.status);
         Ok(())
     };
-    app.filter = true;
+    app.filter = filtered;
     app.open(source);
     wait(&mut app)?;
+    assert_eq!(app.clip.as_ref().unwrap().filtered, filtered);
     assert!(!app.settings.detect_speech && !app.clip.as_ref().unwrap().has_vad());
     let before = app.snapshot();
     let old = app.timeline.clone();
