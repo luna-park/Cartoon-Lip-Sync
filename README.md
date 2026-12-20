@@ -31,6 +31,12 @@ In **Visemes**, drag a boundary across as many neighboring blocks as needed. Dra
 
 Save your project in 0.8.0 to keep gaps linked to the pause setting. If you resave it in 0.7.0, each gap becomes a fixed Hidden or Rest pose.
 
+## Experimental procedural Toon
+
+In a development build, select **Toon** and enable **Procedural** above the style buttons. Try the same clip at 60 fps with the switch on and off. This mode draws the jaw, teeth and tongue from continuous audio curves and viseme cues. Manual poses stay fixed. For an uninterrupted view of closures, turn off **Hide mouth during pauses**.
+
+The [CLI](docs/cli.md#процедурный-toon-и-экспорт-кривых) can also export the unedited 50 Hz curves to JSON for another application. These experimental options are not in the published 0.8.0 ZIP.
+
 ## Eyes and eyebrows
 
 Click **+ Eyes** above the preview and open the **Friendly** menu to pick one of 12 expressions. The eyes and eyebrows move, rotate and scale together. The expression stays fixed throughout the clip, even when the mouth disappears during pauses.

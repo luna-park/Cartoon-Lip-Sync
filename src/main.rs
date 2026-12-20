@@ -16,6 +16,7 @@ mod articulation;
 mod cutout;
 mod eyes;
 mod gui;
+mod motion;
 mod mouthpark;
 mod neural;
 #[cfg(test)]
@@ -122,6 +123,7 @@ Usage:
   cartoon-lipsync [gui [AUDIO|PROJECT.cls]]
   cartoon-lipsync generate AUDIO|PROJECT.cls OUTPUT.mp4|OUTPUT.mov|OUTPUT.webm|OUTPUT.dat [OPTIONS]
   cartoon-lipsync generate AUDIO|PROJECT.cls NEW_DIR --png-sequence [OPTIONS]
+  cartoon-lipsync curves AUDIO OUTPUT.json [--filter]
   cartoon-lipsync [COMMAND] -h|--help
   cartoon-lipsync -V|--version
 
@@ -129,6 +131,7 @@ Generate options (PROJECT.cls uses saved settings, only --png-sequence is allowe
   --png-sequence  Write numbered transparent PNGs to a new directory
   --cutout | --toon | --comic | --mouthpark   Mouth style (default: Cutout)
   --pop, --ink    Legacy aliases for --toon and --comic
+  --procedural    Animate Toon from continuous mouth curves (experimental)
   --filter        High-pass at 120 Hz for analysis only
   --vad           Detect pauses with Silero VAD (requires the optional model)
   --enhance       Add short lip closures
@@ -170,10 +173,16 @@ fn main() -> Result<()> {
         return Ok(());
     }
     if matches!(args.as_slice(), [flag] if help(flag))
-        || matches!(args.as_slice(), [mode, flag] if matches!(mode.to_str(), Some("gui" | "generate")) && help(flag))
+        || matches!(args.as_slice(), [mode, flag] if matches!(mode.to_str(), Some("gui" | "generate" | "curves")) && help(flag))
     {
         println!("{USAGE}");
         return Ok(());
+    }
+    if let [mode, audio, output, options @ ..] = args.as_slice()
+        && mode == Path::new("curves")
+        && (options.is_empty() || (options.len() == 1 && options[0] == Path::new("--filter")))
+    {
+        return studio::export_curves(audio, output, !options.is_empty());
     }
     if args.first().is_some_and(|x| x == Path::new("generate")) {
         return studio::generate(&args[1..]);

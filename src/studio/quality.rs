@@ -20,6 +20,7 @@ fn denoised(path: &Path) -> Result<Clip> {
     Ok(Clip {
         path: path.to_path_buf(),
         stereo: decode(path, false, false)?,
+        curves: std::sync::OnceLock::from(a.curves),
         poses: a.poses,
         mouthpark: a.mouthpark,
         transitions: a.transitions,

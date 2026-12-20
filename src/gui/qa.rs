@@ -486,3 +486,67 @@ fn eyes_layer_gestures_visibility_and_history() {
     assert!(app.settings.eyes.is_none() && app.layer == Layer::Mouth);
     assert!(app.visible_photo().is_some());
 }
+
+#[test]
+fn procedural_toon_toggle_undo_and_switch_style() {
+    let ctx = Context::default();
+    let mut app = Studio::default();
+    click(&ctx, &mut app, 850., 188.);
+    assert_eq!(app.settings.style, Style::Toon);
+    assert!(!app.settings.procedural);
+    click(&ctx, &mut app, 1018., 151.);
+    assert!(app.settings.procedural && app.procedural_texture.is_some());
+    click(&ctx, &mut app, 76., 722.);
+    assert!(!app.settings.procedural);
+    click(&ctx, &mut app, 188., 722.);
+    assert!(app.settings.procedural);
+    click(&ctx, &mut app, 902., 188.);
+    assert_eq!(app.settings.style, Style::Comic);
+    assert!(!app.settings.procedural);
+}
+
+#[test]
+#[ignore = "set CLS_TOON_INPUT to an existing Toon project and CLS_TOON_DIR to a fresh directory"]
+fn switch_legacy_toon_to_procedural() -> Result<()> {
+    let input = PathBuf::from(std::env::var("CLS_TOON_INPUT")?);
+    let dir = PathBuf::from(std::env::var("CLS_TOON_DIR")?);
+    fs::create_dir(&dir)?;
+    let ctx = Context::default();
+    let mut app = Studio::default();
+    let old = Project::open(&input)?;
+    assert!(!old.settings.procedural && old.settings.style == Style::Toon);
+    assert!(!old.clip.as_ref().unwrap().has_curves());
+    app.restore(&ctx, Some(input), old);
+    let samples = app.clip.as_ref().unwrap().stereo.len() / 2;
+    app.edits
+        .assign(3..5, app.settings.fps, samples, Some(Some(Pose::L)));
+    app.refresh_timeline(app.settings, true);
+    let before = app.timeline.clone();
+    click(&ctx, &mut app, 1018., 151.);
+    let start = std::time::Instant::now();
+    while app.job.is_some() {
+        anyhow::ensure!(
+            start.elapsed() < Duration::from_secs(60),
+            "analysis timeout"
+        );
+        app.tick(&ctx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    anyhow::ensure!(!app.error, "{}", app.status);
+    assert!(app.settings.procedural);
+    assert_eq!(before, app.timeline);
+    let path = dir.join("toon.cls");
+    app.snapshot().save(&path)?;
+    let project = Project::open(&path)?;
+    assert_eq!(project.settings, app.settings);
+    assert_eq!(project.edits, app.edits);
+    assert!(project.clip.as_ref().unwrap().has_curves());
+    click(&ctx, &mut app, 76., 722.);
+    assert!(!app.settings.procedural);
+    click(&ctx, &mut app, 188., 722.);
+    assert!(app.settings.procedural);
+    click(&ctx, &mut app, 1018., 151.);
+    click(&ctx, &mut app, 1018., 151.);
+    assert!(app.job.is_none() && app.settings.procedural);
+    Ok(())
+}

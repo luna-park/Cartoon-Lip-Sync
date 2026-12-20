@@ -77,6 +77,7 @@ enum Done {
     Loaded(Clip),
     Filtered(Clip),
     VadReady,
+    CurvesReady,
     Saved(PathBuf),
     Picture(crate::picture::Picture),
 }
@@ -108,6 +109,7 @@ struct Studio {
     peaks: Vec<f32>,
     automatic: Vec<Option<Pose>>,
     timeline: Vec<Option<Pose>>,
+    procedural_texture: Option<(crate::motion::Mouth, egui::TextureHandle)>,
     textures: std::collections::HashMap<(Pose, Style), egui::TextureHandle>,
 }
 impl Studio {
@@ -218,6 +220,12 @@ impl Studio {
             };
             self.job = None;
             match result {
+                Ok(Done::CurvesReady) => {
+                    let before = self.snapshot();
+                    self.settings.procedural = true;
+                    self.history.record(before, &self.snapshot());
+                    self.status = "Procedural Toon enabled".into();
+                }
                 Ok(Done::VadReady) => {
                     let before = self.snapshot();
                     self.settings.detect_speech = true;
@@ -317,9 +325,32 @@ impl Studio {
                 true,
             ) {
                 self.settings.style = style;
+                if style != Style::Toon {
+                    self.settings.procedural = false;
+                }
             }
         }
 
+        if self.settings.style == Style::Toon {
+            let mut enabled = self.settings.procedural;
+            let toggle = egui::Checkbox::new(&mut enabled, "Procedural");
+            let response = ui
+                .place(rect(x + 134., 139., 122., 26.), toggle)
+                .on_hover_text("Continuous mouth movement from audio. Manual poses stay fixed.");
+            if ready && response.changed() {
+                if enabled
+                    && let Some(clip) = self.clip.clone()
+                    && !clip.has_curves()
+                {
+                    self.start("Analyzing mouth movement…", move || {
+                        clip.prepare_curves()?;
+                        Ok(Done::CurvesReady)
+                    });
+                } else {
+                    self.settings.procedural = enabled;
+                }
+            }
+        }
         let mut checkbox = |y, checked: &mut bool, text: &str| {
             let row = egui::UiBuilder::new()
                 .max_rect(rect(x, y, w, 24.))
@@ -549,27 +580,62 @@ impl Studio {
             self.editor.overlay(ui, r, &selection);
             return;
         };
-        let texture = self.textures.entry((pose, s.style)).or_insert_with(|| {
-            let image = if s.style == Style::MouthPark {
-                let sprite = crate::mouthpark::sprite(pose);
-                egui::ColorImage::from_rgba_premultiplied([200, 200], sprite.data())
+        let texture = if s.procedural {
+            let mouth = if let Some(clip) = &self.clip {
+                clip.motion(frame, s.fps, pose, &self.edits)
             } else {
-                egui::ColorImage::from_rgba_unmultiplied(
-                    [960, 540],
-                    &art::draw(pose, s.style, 960, 540, None),
+                crate::motion::Mouth::landmark(pose)
+            };
+            let pixels = || {
+                egui::ColorImage::from_rgba_premultiplied(
+                    art::MOTION_SIZE,
+                    art::motion_preview(mouth).data(),
                 )
             };
-            ui.ctx()
-                .load_texture(format!("{pose:?}"), image, egui::TextureOptions::LINEAR)
-        });
-        let field = if s.style == Style::MouthPark {
-            egui::Vec2::splat(crate::mouthpark::FIELD)
+            let (cached, tex) = self.procedural_texture.get_or_insert_with(|| {
+                (
+                    mouth,
+                    ui.ctx().load_texture(
+                        "procedural-toon",
+                        pixels(),
+                        egui::TextureOptions::LINEAR,
+                    ),
+                )
+            });
+            if *cached != mouth {
+                tex.set(pixels(), egui::TextureOptions::LINEAR);
+                *cached = mouth;
+            }
+            tex
         } else {
-            vec2(480., 270.)
+            self.textures.entry((pose, s.style)).or_insert_with(|| {
+                let image = if s.style == Style::MouthPark {
+                    let sprite = crate::mouthpark::sprite(pose);
+                    egui::ColorImage::from_rgba_premultiplied([200, 200], sprite.data())
+                } else {
+                    egui::ColorImage::from_rgba_unmultiplied(
+                        [960, 540],
+                        &art::draw(pose, s.style, 960, 540, None),
+                    )
+                };
+                ui.ctx()
+                    .load_texture(format!("{pose:?}"), image, egui::TextureOptions::LINEAR)
+            })
+        };
+        let (field, center) = if s.procedural {
+            let [w, h] = art::MOTION_SIZE.map(|n| n as f32 / 2.);
+            (
+                vec2(w, h),
+                geometry.center + vec2(0., (h - art::MOTION_ANCHOR_Y) * 0.5 * geometry.scale),
+            )
+        } else if s.style == Style::MouthPark {
+            (egui::Vec2::splat(crate::mouthpark::FIELD), geometry.center)
+        } else {
+            (vec2(480., 270.), geometry.center)
         };
         let mut mesh = egui::Mesh::with_texture(texture.id());
         mesh.add_rect_with_uv(
-            Rect::from_center_size(geometry.center, field * geometry.scale),
+            Rect::from_center_size(center, field * geometry.scale),
             Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
             C::WHITE,
         );

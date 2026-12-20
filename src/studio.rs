@@ -24,6 +24,8 @@ use std::{
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Clone, Copy)]
 pub struct Settings {
     pub style: Style,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub procedural: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eyes: Option<crate::eyes::Eyes>,
     pub placement: Placement,
@@ -42,6 +44,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             style: Style::default(),
+            procedural: false,
             eyes: None,
             placement: Placement::default(),
             width: 1280,
@@ -67,6 +70,7 @@ impl Settings {
 pub struct Clip {
     pub path: PathBuf,
     pub stereo: Vec<f32>,
+    curves: std::sync::OnceLock<Vec<[f32; 3]>>,
     poses: Vec<Pose>,
     mouthpark: Vec<Pose>,
     transitions: Vec<usize>,
@@ -105,6 +109,7 @@ impl Clip {
         Self {
             path: PathBuf::new(),
             stereo: vec![0.; 96000],
+            curves: Default::default(),
             poses: vec![Pose::Rest; 50],
             mouthpark: vec![Pose::Rest; 50],
             transitions: vec![],
@@ -116,6 +121,7 @@ impl Clip {
         ensure!(path.is_file(), "Audio file not found");
         let mono = decode(&path, true, filtered)?;
         let neural::Analysis {
+            curves,
             poses,
             mouthpark,
             transitions,
@@ -124,6 +130,7 @@ impl Clip {
         Ok(Self {
             path,
             stereo,
+            curves: std::sync::OnceLock::from(curves),
             poses,
             mouthpark,
             transitions,
@@ -149,6 +156,41 @@ impl Clip {
         ])
         .arg(pcm.path());
         decode_pcm(cmd, true, filtered)
+    }
+
+    pub fn has_curves(&self) -> bool {
+        self.curves.get().is_some()
+    }
+
+    // Older projects retain the PCM but have no curves. Do not replace their poses.
+    pub fn prepare_curves(&self) -> Result<()> {
+        if !self.has_curves() {
+            let samples = self.analysis_pcm(self.filtered)?;
+            let curves = neural::analyze(&samples)?.curves;
+            ensure!(
+                !curves.is_empty() && curves.len().abs_diff(self.mouthpark.len()) <= 1,
+                "The curve track does not match the project"
+            );
+            let _ = self.curves.set(curves);
+        }
+        Ok(())
+    }
+
+    pub fn motion(
+        &self,
+        frame: usize,
+        fps: usize,
+        pose: Pose,
+        edits: &Edits,
+    ) -> crate::motion::Mouth {
+        let manual = edits.at(frame, fps, self.stereo.len() / 2).is_some();
+        crate::motion::Mouth::sample(
+            self.curves.get().expect("prepared motion"),
+            &self.mouthpark,
+            (frame as f64 + 0.5) / fps as f64,
+            pose,
+            manual,
+        )
     }
 
     pub fn has_vad(&self) -> bool {
@@ -193,6 +235,7 @@ impl Clip {
     pub fn reanalyze(&self, filtered: bool) -> Result<Self> {
         let mono = self.analysis_pcm(filtered)?;
         let neural::Analysis {
+            curves,
             poses,
             mouthpark,
             transitions,
@@ -201,6 +244,7 @@ impl Clip {
             path: self.path.clone(),
             stereo: self.stereo.clone(),
             vad: self.vad.clone(),
+            curves: std::sync::OnceLock::from(curves),
             poses,
             mouthpark,
             transitions,
@@ -313,8 +357,26 @@ impl Clip {
                 eyes.spacing,
             );
         }
+        ensure!(
+            !s.procedural || (s.style == Style::Toon && self.has_curves()),
+            "Procedural Toon requires mouth curves"
+        );
+        let render = |i: usize, pose: Option<Pose>| {
+            if s.procedural
+                && let Some(p) = pose
+            {
+                art::procedural_on(
+                    self.motion(i, s.fps, p, edits),
+                    base.clone(),
+                    s.placement,
+                    s.format.alpha(),
+                )
+            } else {
+                art::draw_on(pose, s.style, base.clone(), s.placement, s.format.alpha())
+            }
+        };
         if s.format == Format::Png {
-            output::write_sequence(&temp, s, base, &frames)?;
+            output::write_sequence(&temp, s, &frames, render)?;
             fs::rename(temp, out)?;
             return Ok(());
         }
@@ -406,11 +468,12 @@ impl Clip {
             .spawn()?;
         let mut pipe = ff.stdin.take().unwrap();
         let mut cache = std::collections::HashMap::new();
-        let written = frames.into_iter().try_for_each(|p| {
-            let frame = cache.entry(p).or_insert_with(|| {
-                art::draw_on(p, s.style, base.clone(), s.placement, s.format.alpha())
-            });
-            pipe.write_all(frame)
+        let written = frames.into_iter().enumerate().try_for_each(|(i, p)| {
+            if s.procedural && p.is_some() {
+                pipe.write_all(&render(i, p))
+            } else {
+                pipe.write_all(cache.entry(p).or_insert_with(|| render(i, p)))
+            }
         });
         drop(pipe);
         ensure!(ff.wait()?.success(), "FFmpeg: {}", fs::read_to_string(log)?);
@@ -418,6 +481,50 @@ impl Clip {
         fs::rename(temp, out)?;
         Ok(())
     }
+}
+
+pub fn export_curves(audio: &Path, out: &Path, filter: bool) -> Result<()> {
+    ensure!(audio.is_file(), "Audio file not found");
+    ensure!(
+        out.extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("json")),
+        "Choose a .json file"
+    );
+    ensure!(!out.try_exists()?, "Output already exists");
+    let samples = decode(audio, true, filter)?;
+    let analysis = neural::analyze(&samples)?;
+    #[derive(serde::Serialize)]
+    struct Track {
+        version: u8,
+        rate_hz: u8,
+        samples_16khz: usize,
+        highpass_120hz: bool,
+        channels: [&'static str; 3],
+        curves: Vec<[f32; 3]>,
+        poses: Vec<String>,
+    }
+    let data = Track {
+        version: 1,
+        rate_hz: 50,
+        samples_16khz: samples.len(),
+        highpass_120hz: filter,
+        channels: ["jawOpen", "lipRound", "lipClose"],
+        curves: analysis.curves,
+        poses: analysis
+            .mouthpark
+            .iter()
+            .map(|p| format!("{p:?}"))
+            .collect(),
+    };
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer(&mut tmp, &data)?;
+    tmp.persist_noclobber(out)?;
+    Ok(())
 }
 
 pub fn generate(args: &[PathBuf]) -> Result<()> {
@@ -461,6 +568,10 @@ pub fn generate(args: &[PathBuf]) -> Result<()> {
             "--comic" | "--ink" => s.style = Style::Comic,
             "--mouthpark" => s.style = Style::MouthPark,
             "--cutout" => s.style = Style::Cutout,
+            "--procedural" => {
+                s.style = Style::Toon;
+                s.procedural = true;
+            }
             "--filter" => filter = true,
             "--vad" => s.detect_speech = true,
             "--enhance" => s.enhanced = true,
@@ -495,6 +606,14 @@ pub fn generate(args: &[PathBuf]) -> Result<()> {
             _ => bail!("unknown option {flag}\n{}", crate::USAGE),
         }
     }
+    ensure!(
+        !s.procedural
+            || !options.iter().any(|o| matches!(
+                o.to_str(),
+                Some("--comic" | "--ink" | "--cutout" | "--mouthpark")
+            )),
+        "--procedural is only available for Toon"
+    );
     let clip = Clip::load(audio.clone(), filter)?;
     if s.detect_speech {
         clip.prepare_vad()?;
@@ -551,6 +670,7 @@ mod tests {
     #[test]
     fn frame_centres_and_last_partial_frame() {
         let clip = Clip {
+            curves: Default::default(),
             path: PathBuf::new(),
             stereo: vec![0.; 96002],
             transitions: vec![],
@@ -750,6 +870,58 @@ mod tests {
         edits.assign(1..2, 24, 48000, Some(Some(Pose::Closed)));
         let frames = clip.edited_timeline(Settings::default(), &edits);
         assert_eq!(&frames[..3], &[Some(Pose::Rest), Some(Pose::Closed), None]);
+    }
+
+    #[test]
+    fn procedural_project_keeps_motion_during_one_pose_and_honours_edits() -> Result<()> {
+        use crate::studio::project::Project;
+        let mut clip = Clip::test_clip();
+        clip.stereo.fill(0.2);
+        clip.path = "missing.wav".into();
+        clip.mouthpark.fill(Pose::Open);
+        let curves: Vec<_> = (0..50).map(|i| [i as f32 / 50., 0., 0.]).collect();
+        clip.curves.set(curves).unwrap();
+        let mut p = Project {
+            settings: Settings {
+                style: Style::Toon,
+                procedural: true,
+                format: Format::Png,
+                width: 160,
+                height: 90,
+                fps: 10,
+                ..Default::default()
+            },
+            clip: Some(std::sync::Arc::new(clip)),
+            ..Default::default()
+        };
+        p.edits.assign(5..7, 10, 48000, Some(Some(Pose::L)));
+        p.edits.assign(7..8, 10, 48000, Some(None));
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("test.cls");
+        p.save(&path)?;
+        let q = Project::open(&path)?;
+        assert_eq!(q.settings, p.settings);
+        let restored = q.clip.as_ref().unwrap();
+        assert_eq!(restored.curves.get(), p.clip.as_ref().unwrap().curves.get());
+        let seq = tmp.path().join("frames");
+        restored.export(&seq, q.settings, None, &q.edits)?;
+        let frame = |n| fs::read(seq.join(format!("frame-{n:06}.png"))).unwrap();
+        assert_ne!(frame(2), frame(3));
+        assert_eq!(frame(6), frame(7));
+        assert_eq!(frame(1), frame(8));
+        assert_ne!(frame(1), frame(6));
+        p.settings.procedural = false;
+        p.save(&path)?;
+        let mut old = Project::open(&path)?;
+        assert!(!old.clip.as_ref().unwrap().has_curves());
+        old.settings.procedural = true;
+        assert!(old.save(&path).is_err());
+        let mut bad = old.clip.take().unwrap();
+        let clip = std::sync::Arc::get_mut(&mut bad).unwrap();
+        clip.curves.set(vec![[1., 0.5, 0.2]; 2]).unwrap();
+        old.clip = Some(bad);
+        assert!(old.save(&path).is_err());
+        Ok(())
     }
 
     #[test]

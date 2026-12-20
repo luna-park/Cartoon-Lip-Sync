@@ -72,6 +72,8 @@ struct Manifest {
 #[derive(Serialize, Deserialize)]
 struct Audio {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    mouth_curves: Option<Vec<[f32; 3]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     vad_pauses: Option<Vec<bool>>,
     name: String,
     poses: Vec<u8>,
@@ -96,6 +98,14 @@ impl Audio {
                 .is_none_or(|v| v.len() == samples.div_ceil(1536)),
             "The VAD mask length does not match the audio"
         );
+        if let Some(curves) = &self.mouth_curves {
+            ensure!(
+                !curves.is_empty()
+                    && curves.len().abs_diff(self.refined.len()) <= 1
+                    && curves.iter().flatten().all(|v| (0.0..=1.0).contains(v)),
+                "Invalid mouth curves"
+            );
+        }
         let frames = samples.div_ceil(960);
         ensure!(
             !self.poses.is_empty()
@@ -172,6 +182,14 @@ impl Manifest {
             "The viseme data does not match the project format"
         );
         let s = self.settings;
+        ensure!(
+            (!s.procedural || s.style == crate::art::Style::Toon)
+                && self
+                    .audio
+                    .as_ref()
+                    .is_none_or(|a| a.mouth_curves.is_some() == s.procedural),
+            "Procedural Toon requires a matching curve track"
+        );
         ensure!(
             (1..=60).contains(&s.fps)
                 && [s.width, s.height]
@@ -273,6 +291,11 @@ impl Project {
             filter: self.filter,
             position: self.position,
             audio: self.clip.as_ref().map(|c| Audio {
+                mouth_curves: if self.settings.procedural {
+                    c.curves.get().cloned()
+                } else {
+                    None
+                },
                 vad_pauses: if self.settings.detect_speech {
                     c.vad.get().cloned()
                 } else {
@@ -380,6 +403,10 @@ impl Project {
                 "The audio data is damaged"
             );
             let clip = Clip {
+                curves: a
+                    .mouth_curves
+                    .map(std::sync::OnceLock::from)
+                    .unwrap_or_default(),
                 path: a.name.into(),
                 stereo,
                 poses: decode(a.poses)?,

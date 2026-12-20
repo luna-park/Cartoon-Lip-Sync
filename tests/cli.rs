@@ -38,6 +38,8 @@ fn help_and_invalid_commands_share_usage() {
         "--enhance",
         "--hide-silence",
         "--toon",
+        "--procedural",
+        "curves",
         "--comic",
         "--pop",
         "--ink",

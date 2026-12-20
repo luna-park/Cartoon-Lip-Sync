@@ -76,6 +76,7 @@ pub(crate) fn at_24_fps(frames: &[Pose], n: usize) -> Vec<Pose> {
         .collect()
 }
 pub struct Analysis {
+    pub curves: Vec<[f32; 3]>,
     pub poses: Vec<Pose>,
     pub mouthpark: Vec<Pose>,
     pub transitions: Vec<usize>,
@@ -173,7 +174,8 @@ pub fn analyze(samples: &[f32]) -> Result<Analysis> {
             && cs.len() == 3
             && cs[0] == 1
             && cs[2] == 3
-            && curves.len() == frames.len() * 3,
+            && curves.len() == frames.len() * 3
+            && curves.iter().all(|v| (0.0..=1.0).contains(v)),
         "unexpected mouth outputs"
     );
     let mouthpark = frames
@@ -186,6 +188,7 @@ pub fn analyze(samples: &[f32]) -> Result<Analysis> {
         })
         .collect();
     Ok(Analysis {
+        curves: curves.as_chunks::<3>().0.to_vec(),
         poses: frames,
         mouthpark,
         transitions,

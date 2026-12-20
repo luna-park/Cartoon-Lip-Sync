@@ -1,9 +1,10 @@
-use super::{Pose, Settings, art};
+#[cfg(test)]
+use super::art;
+use super::{Pose, Settings};
 use anyhow::{Result, bail, ensure};
 use image::ImageEncoder;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, io::Write, path::Path};
-use tiny_skia::Pixmap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Fields", into = "Fields")]
@@ -120,16 +121,20 @@ pub(super) fn write_dat(mut out: impl Write, frames: &[Option<Pose>]) -> Result<
 pub(super) fn write_sequence(
     dir: &Path,
     s: Settings,
-    base: Pixmap,
     frames: &[Option<Pose>],
+    render: impl Fn(usize, Option<Pose>) -> Vec<u8>,
 ) -> Result<()> {
     fs::create_dir(dir)?;
     let mut cache = HashMap::new();
     for (i, &pose) in frames.iter().enumerate() {
+        // A repeated viseme can have different geometry on every frame.
+        if s.procedural && pose.is_some() {
+            cache.clear();
+        }
         let bytes = match cache.entry(pose) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
-                let rgba = art::draw_on(pose, s.style, base.clone(), s.placement, true);
+                let rgba = render(i, pose);
                 let mut bytes = Vec::new();
                 image::codecs::png::PngEncoder::new(&mut bytes).write_image(
                     &rgba,

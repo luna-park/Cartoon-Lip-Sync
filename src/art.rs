@@ -3,6 +3,7 @@ use tiny_skia::{
     FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
 };
 
+mod procedural;
 mod toon;
 
 #[derive(
@@ -88,6 +89,49 @@ pub fn draw_on(
     let Some(pose) = pose else {
         return straight_pixels(pix, transparent);
     };
+    composite(pix, placement, transparent, |art| {
+        let transform = art.transform;
+        match style {
+            Style::MouthPark => crate::mouthpark::paint(&mut art.pix, pose, transform),
+            Style::Cutout => crate::cutout::paint(&mut art.pix, pose, transform),
+            Style::Toon => toon::draw(art, pose, toon::Expression::Toon),
+            Style::Comic => toon::draw(art, pose, toon::Expression::Comic),
+        }
+    })
+}
+
+// The preview needs a fresh raster per shape. Crop the empty margins and keep
+// premultiplied alpha to avoid processing a full 960 x 540 texture each time.
+pub const MOTION_SIZE: [usize; 2] = [512, 280];
+pub const MOTION_ANCHOR_Y: f32 = 32.;
+pub fn motion_preview(mouth: crate::motion::Mouth) -> Pixmap {
+    let [w, h] = MOTION_SIZE.map(|n| n as u32);
+    let mut art = Art {
+        pix: canvas(w, h, None),
+        mask: Mask::new(w, h).unwrap(),
+        transform: Transform::from_row(2., 0., 0., 2., w as f32 / 2., MOTION_ANCHOR_Y),
+    };
+    procedural::TOON.draw(&mut art, mouth);
+    art.pix
+}
+
+pub fn procedural_on(
+    mouth: crate::motion::Mouth,
+    pix: Pixmap,
+    placement: Placement,
+    transparent: bool,
+) -> Vec<u8> {
+    composite(pix, placement, transparent, |art| {
+        procedural::TOON.draw(art, mouth)
+    })
+}
+
+fn composite(
+    pix: Pixmap,
+    placement: Placement,
+    transparent: bool,
+    draw: impl FnOnce(&mut Art),
+) -> Vec<u8> {
     let (w, h) = (pix.width(), pix.height());
     let transform = placement.transform(w as f32, h as f32);
     let mut art = Art {
@@ -95,12 +139,7 @@ pub fn draw_on(
         mask: Mask::new(w, h).unwrap(),
         transform,
     };
-    match style {
-        Style::MouthPark => crate::mouthpark::paint(&mut art.pix, pose, transform),
-        Style::Cutout => crate::cutout::paint(&mut art.pix, pose, transform),
-        Style::Toon => toon::draw(&mut art, pose, toon::Expression::Toon),
-        Style::Comic => toon::draw(&mut art, pose, toon::Expression::Comic),
-    }
+    draw(&mut art);
     straight_pixels(art.pix, transparent)
 }
 fn straight_pixels(mut pix: Pixmap, transparent: bool) -> Vec<u8> {
