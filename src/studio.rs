@@ -24,6 +24,8 @@ use std::{
 #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq, Clone, Copy)]
 pub struct Settings {
     pub style: Style,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eyes: Option<crate::eyes::Eyes>,
     pub placement: Placement,
     pub width: u32,
     pub height: u32,
@@ -40,6 +42,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             style: Style::default(),
+            eyes: None,
             placement: Placement::default(),
             width: 1280,
             height: 720,
@@ -292,11 +295,18 @@ impl Clip {
             return Ok(());
         }
         // Compose once per export. Each cached pose starts with the same premultiplied background.
-        let base = if let Some(picture) = picture {
+        let mut base = if let Some(picture) = picture {
             picture.render(s.width, s.height, s.background())
         } else {
             art::canvas(s.width, s.height, s.background())
         };
+        if let Some(eyes) = s.eyes.filter(|e| e.visible) {
+            eyes.expression.draw(
+                &mut base,
+                eyes.placement.transform(s.width as f32, s.height as f32),
+                eyes.spacing,
+            );
+        }
         if s.format == Format::Png {
             output::write_sequence(&temp, s, base, &frames)?;
             fs::rename(temp, out)?;

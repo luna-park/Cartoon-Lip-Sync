@@ -25,6 +25,8 @@ Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releas
 3. Choose Cutout (default), Toon, Comic or MouthPark. Older projects using Pop or Ink now open with Toon or Comic respectively. Open **Visemes** to edit the mouth shapes. Select a block and pick a replacement, or drag a boundary to adjust timing. Use the arrow keys to step through frames and **Ctrl+Z** to undo.
 4. Save the editable scene with **Ctrl+S**. Choose an output format and click the export button to render it.
 
+**Eyes (development build).** Click **+ Eyes** above the preview and open the expression menu to pick one of twelve pairs of eyes and eyebrows. Move, rotate and resize them as one layer, with or without a photo. Drag **Spacing** or click the percentage to enter a value from 65% to 160%. Lower values bring the eyes closer without resizing them. **Reset** restores the original placement and 100% spacing. The expression stays fixed throughout the clip. **Hide eyes** keeps the settings. Select **Show eyes** to restore them. A project with this layer requires a build that supports format 4. To save a copy for 0.6.0, remove the eyes with **×** first.
+
 ![Cartoon Lip Sync editor with the kitten project open](docs/images/editor.png)
 
 A `.cls` project contains the audio, picture, analysis, layer settings and manual edits. **Hidden pictures and the entire recording are still in the file.** Share an exported clip if you only want to share the result.

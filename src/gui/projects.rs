@@ -22,6 +22,7 @@ impl Studio {
             photo: self.photo.as_ref().map(|p| p.picture.clone()),
             visible: self.photo.as_ref().is_some_and(|p| p.visible),
             editing_photo: self.layer == Layer::Background,
+            editing_eyes: self.layer == Layer::Eyes,
         }
     }
 
@@ -77,7 +78,9 @@ impl Studio {
         } else {
             self.photo = None;
         }
-        self.layer = if p.editing_photo {
+        self.layer = if p.editing_eyes && p.settings.eyes.is_some_and(|e| e.visible) {
+            Layer::Eyes
+        } else if p.editing_photo {
             Layer::Background
         } else {
             Layer::Mouth

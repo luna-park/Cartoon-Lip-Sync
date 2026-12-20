@@ -25,28 +25,47 @@ pub(super) struct Editor {
 
 // The frame stays still while the pose animates. Its bounds include the
 // tallest and widest drawings, with a minimum target size for small mouths.
+#[derive(Clone, Copy)]
+pub(super) enum Bounds {
+    Mouth,
+    Eyes(u8),
+    Picture(Vec2),
+}
+
 pub(super) struct Geometry {
     pub center: Pos2,
     pub rotation: Rot2,
     pub scale: f32,
     half: Vec2,
     inside: bool,
+    turn_below: bool,
 }
 impl Geometry {
-    pub(super) fn new(place: Placement, frame: Rect, picture: Option<Vec2>) -> Self {
+    pub(super) fn new(place: Placement, frame: Rect, bounds: Bounds) -> Self {
         let t = place.transform(frame.width(), frame.height());
         let scale = t.get_scale().0;
         Self {
             center: frame.min + vec2(t.tx, t.ty),
             rotation: Rot2::from_angle(place.angle.to_radians()),
             scale,
-            half: picture
-                .map_or(vec2(144., 105.) * scale, |size| {
-                    // Inset the handles so a fitted image is still adjustable.
+            half: match bounds {
+                Bounds::Mouth => vec2(144., 105.) * scale,
+                Bounds::Eyes(spacing) => {
+                    vec2(67. + crate::eyes::half_distance(spacing), 52.) * scale
+                }
+                Bounds::Picture(size) => {
                     (size * (place.scale / 200.)).min(frame.size() * 0.5) - Vec2::splat(9.)
-                })
-                .max(vec2(21., 15.)),
-            inside: picture.is_some(),
+                }
+            }
+            .max(vec2(21., 15.)),
+            inside: matches!(bounds, Bounds::Picture(_)),
+            turn_below: matches!(bounds, Bounds::Eyes(_))
+                && !frame.shrink(9.).contains(
+                    frame.min
+                        + vec2(t.tx, t.ty)
+                        + Rot2::from_angle(place.angle.to_radians())
+                            * vec2(0., -(52. * scale).max(15.) - 24.),
+                ),
         }
     }
     fn corners(&self) -> [Pos2; 4] {
@@ -55,12 +74,14 @@ impl Geometry {
             .map(|v| self.center + self.rotation * v)
     }
     fn rotation_handle(&self) -> Pos2 {
-        let offset = if self.inside && self.half.y > 50. {
-            24.
+        let offset = if self.turn_below {
+            self.half.y + 24.
+        } else if self.inside && self.half.y > 50. {
+            -self.half.y + 24.
         } else {
-            -24.
+            -self.half.y - 24.
         };
-        self.center + self.rotation * vec2(0., -self.half.y + offset)
+        self.center + self.rotation * vec2(0., offset)
     }
     fn hit(&self, p: Pos2) -> Option<Action> {
         if p.distance(self.rotation_handle()) <= 11. {
@@ -79,7 +100,8 @@ impl Geometry {
         let accent = Color32::from_rgb(50, 97, 245);
         for stroke in [Stroke::new(3., WHITE), Stroke::new(1.5, accent)] {
             painter.add(egui::Shape::closed_line(corners.to_vec(), stroke));
-            painter.line_segment([corners[0].lerp(corners[1], 0.5), turn], stroke);
+            let edge = if self.turn_below { 2 } else { 0 };
+            painter.line_segment([corners[edge].lerp(corners[edge + 1], 0.5), turn], stroke);
         }
         for p in corners {
             let r = Rect::from_center_size(p, Vec2::splat(11.));
@@ -140,10 +162,10 @@ impl Editor {
         ui: &mut Ui,
         frame: Rect,
         place: &mut Placement,
-        picture: Option<Vec2>,
+        bounds: Bounds,
     ) -> Geometry {
         let response = ui.interact(frame, ui.id().with("mouth-placement"), Sense::drag());
-        let before = Geometry::new(*place, frame, picture);
+        let before = Geometry::new(*place, frame, bounds);
         if response.drag_started_by(egui::PointerButton::Primary)
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
             && frame.contains(origin)
@@ -163,7 +185,7 @@ impl Editor {
         if !response.dragged() {
             self.drag = None;
         }
-        let geometry = Geometry::new(*place, frame, picture);
+        let geometry = Geometry::new(*place, frame, bounds);
         let hover = response.hover_pos().and_then(|p| geometry.hit(p));
         if let Some(action) = self.drag.map(|d| d.action).or(hover) {
             ui.ctx().set_cursor_icon(match action {
@@ -187,15 +209,30 @@ impl Editor {
     }
 }
 
-pub(super) fn toolbar(ui: &mut Ui, area: Rect, p: &mut Placement) {
+pub(super) fn toolbar(ui: &mut Ui, area: Rect, p: &mut Placement, mut spacing: Option<&mut u8>) {
     ui.painter().rect_filled(area, 10, PANEL);
     let y = area.center().y;
-    let gap = (area.width() - 529.) / 4.;
+    let eyes = spacing.is_some();
+    let compact = eyes && area.width() < 665.;
+    let (field, reset_width) = if compact { (55., 55.) } else { (68., 74.) };
+    let label_widths = if compact {
+        [14., 14., 39., 41.]
+    } else {
+        [18., 18., 59., 40.]
+    };
+    let spacing_width = if eyes { 57. + field } else { 0. };
+    let free = area.width()
+        - 20.
+        - reset_width
+        - label_widths.iter().sum::<f32>()
+        - 4. * field
+        - spacing_width;
+    let gap = free / if eyes { 5. } else { 4. };
     let mut x = area.left() + 10.;
     for (name, width, number, range, suffix, hint) in [
         (
             "X",
-            18.,
+            label_widths[0],
             &mut p.x,
             0.0..=100.0,
             "%",
@@ -203,7 +240,7 @@ pub(super) fn toolbar(ui: &mut Ui, area: Rect, p: &mut Placement) {
         ),
         (
             "Y",
-            18.,
+            label_widths[1],
             &mut p.y,
             0.0..=100.0,
             "%",
@@ -211,7 +248,7 @@ pub(super) fn toolbar(ui: &mut Ui, area: Rect, p: &mut Placement) {
         ),
         (
             "Scale",
-            59.,
+            label_widths[2],
             &mut p.scale,
             Placement::MIN..=Placement::MAX,
             "%",
@@ -219,7 +256,7 @@ pub(super) fn toolbar(ui: &mut Ui, area: Rect, p: &mut Placement) {
         ),
         (
             "Angle",
-            40.,
+            label_widths[3],
             &mut p.angle,
             -180.0..=180.0,
             "°",
@@ -228,7 +265,7 @@ pub(super) fn toolbar(ui: &mut Ui, area: Rect, p: &mut Placement) {
     ] {
         label(ui, x, y, 14., MUTED, name);
         x += width;
-        let slot = rect(x, y - 14., 68., 28.);
+        let slot = rect(x, y - 14., field, 28.);
         ui.painter().rect_filled(slot, 6, BUTTON);
         ui.place(
             slot,
@@ -239,16 +276,37 @@ pub(super) fn toolbar(ui: &mut Ui, area: Rect, p: &mut Placement) {
                 .fixed_decimals(1),
         )
         .on_hover_text(hint);
-        x += 75. + gap;
+        x += field + gap;
+    }
+    if let Some(value) = spacing.as_deref_mut() {
+        label(ui, x, y, 14., MUTED, "Spacing");
+        let slot = rect(x + 57., y - 14., field, 28.);
+        ui.painter().rect_filled(slot, 6, BUTTON);
+        ui.place(
+            slot,
+            egui::DragValue::new(value)
+                .range(crate::eyes::MIN_SPACING..=crate::eyes::MAX_SPACING)
+                .speed(0.5)
+                .suffix("%"),
+        )
+        .on_hover_text(
+            "Drag to move the eyes closer together or farther apart. 100% is the original spacing.",
+        );
     }
     if button(
         ui,
-        rect(area.right() - 84., y - 14., 74., 28.),
+        rect(area.right() - 10. - reset_width, y - 14., reset_width, 28.),
         "Reset",
         false,
         true,
     ) {
-        *p = Placement::default();
+        if let Some(value) = spacing {
+            let defaults = crate::eyes::Eyes::default();
+            *p = defaults.placement;
+            *value = defaults.spacing;
+        } else {
+            *p = Placement::default();
+        }
     }
 }
 
@@ -280,8 +338,8 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    toolbar(ui, rect(10., 10., 600., 44.), place);
-                    editor.interact(ui, rect(100., 100., 480., 270.), place, None);
+                    toolbar(ui, rect(10., 10., 600., 44.), place, None);
+                    editor.interact(ui, rect(100., 100., 480., 270.), place, Bounds::Mouth);
                 },
             );
             output.textures_delta.clear();

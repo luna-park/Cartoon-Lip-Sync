@@ -10,6 +10,7 @@ use std::path::PathBuf;
 pub(super) enum Layer {
     #[default]
     Mouth,
+    Eyes,
     Background,
 }
 
@@ -86,9 +87,15 @@ impl Studio {
             format!("Image size: {w} × {h}. Select a layer above the preview to move it.");
         self.error = false;
     }
-    fn select_layer(&mut self, layer: Layer) {
+    pub(super) fn select_layer(&mut self, layer: Layer) {
         self.editor = handles::Editor::default();
         self.layer = layer;
+        if layer == Layer::Eyes {
+            self.settings
+                .eyes
+                .get_or_insert_with(Default::default)
+                .visible = true;
+        }
         if layer == Layer::Background
             && let Some(photo) = self.photo.as_mut()
         {
@@ -143,6 +150,11 @@ impl Studio {
         }
     }
     pub(super) fn active_placement(&mut self) -> &mut Placement {
+        if self.layer == Layer::Eyes
+            && let Some(eyes) = &mut self.settings.eyes
+        {
+            return &mut eyes.placement;
+        }
         if self.layer == Layer::Background
             && let Some(photo) = &mut self.photo
         {
@@ -171,15 +183,35 @@ impl Studio {
             rect(x + 111., y, 61., 28.),
             "Image",
             self.layer == Layer::Background,
-            true,
+            self.photo.is_some(),
         ) {
             self.select_layer(Layer::Background);
         }
+        let (caption, width) = match self.settings.eyes {
+            None => ("+ Eyes", 62.),
+            Some(e) if !e.visible => ("Show eyes", 87.),
+            Some(_) => ("Eyes", 62.),
+        };
+        if button(
+            ui,
+            rect(x + 178., y, width, 28.),
+            caption,
+            self.layer == Layer::Eyes,
+            true,
+        ) {
+            self.select_layer(Layer::Eyes);
+        }
+        if self.layer == Layer::Eyes {
+            self.eye_controls(ui, end, y);
+            return;
+        }
         let Some(photo) = &mut self.photo else { return };
         let editing = self.layer == Layer::Background;
-        for (name, fit, offset, width) in [
-            ("Fit", Fit::Contain, 333., 83.),
-            ("Fill", Fit::Cover, 244., 100.),
+        let span = (end - x - 270. - 144.).min(189.);
+        let width = (span - 6.) / 2.;
+        for (name, fit, offset) in [
+            ("Fit", Fit::Contain, 144. + span),
+            ("Fill", Fit::Cover, 144. + width),
         ] {
             if button(
                 ui,

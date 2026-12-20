@@ -14,6 +14,7 @@ use std::{
 mod art;
 mod articulation;
 mod cutout;
+mod eyes;
 mod gui;
 mod mouthpark;
 mod neural;

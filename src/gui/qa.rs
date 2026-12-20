@@ -338,9 +338,101 @@ fn english_controls_fit_the_minimum_window() {
             "Export PNG sequence",
         ],
     );
+    app.select_layer(Layer::Eyes);
+    app.settings.eyes.as_mut().unwrap().expression = crate::eyes::Expression::Suspicious;
+    check(
+        &mut app,
+        &[
+            "Suspicious  ⏷",
+            "Spacing",
+            "Eyes",
+            "Hide eyes",
+            "Reset",
+            "Image",
+            "Mouth",
+        ],
+    );
     app.request(&ctx, Action::New);
     check(
         &mut app,
         &["Save changes to this project?", "Don't save", "Cancel"],
     );
+}
+
+#[test]
+fn eyes_layer_gestures_visibility_and_history() {
+    use crate::eyes::{Expression, Eyes};
+    let ctx = Context::default();
+    let mut app = Studio::default();
+    let initial = app.snapshot();
+    assert!(app.settings.eyes.is_none());
+    click(&ctx, &mut app, 236., 99.);
+    assert!(app.layer == Layer::Eyes);
+    assert_eq!(app.settings.eyes, Some(Eyes::default()));
+    click(&ctx, &mut app, 76., 722.);
+    assert!(app.snapshot().same_content(&initial));
+    click(&ctx, &mut app, 188., 722.);
+    assert!(app.layer == Layer::Eyes);
+    app.set_picture(
+        &ctx,
+        Picture::from_rgba(image::RgbaImage::new(100, 100)).unwrap(),
+    );
+    click(&ctx, &mut app, 236., 99.);
+    let center = pos2(407., 369.);
+    drag(&ctx, &mut app, pos2(407., 178. + 382. * 0.17), center);
+    let place = app.settings.eyes.unwrap().placement;
+    assert!((place.y - 50.).abs() < 0.1);
+    let corner = vec2(132., 52.) * (382. / 270. * 0.85);
+    drag(&ctx, &mut app, center + corner, center + corner * 0.5);
+    assert!((app.settings.eyes.unwrap().placement.scale - 42.5).abs() < 0.1);
+    let radius = corner.y * 0.5 + 24.;
+    drag(
+        &ctx,
+        &mut app,
+        center - vec2(0., radius),
+        center + vec2(radius, 0.),
+    );
+    let moved = app.settings.eyes.unwrap().placement;
+    assert!((moved.angle - 90.).abs() < 0.1);
+    assert_eq!(app.settings.placement, Placement::default());
+    assert_eq!(
+        app.visible_photo().unwrap().picture.placement,
+        Placement::default()
+    );
+    drag(&ctx, &mut app, pos2(640., 146.), pos2(590., 146.));
+    assert_eq!(app.settings.eyes.unwrap().spacing, 75);
+    assert_eq!(app.settings.eyes.unwrap().placement, moved);
+    click(&ctx, &mut app, 76., 722.);
+    assert_eq!(app.settings.eyes.unwrap().spacing, 100);
+    click(&ctx, &mut app, 188., 722.);
+    assert_eq!(app.settings.eyes.unwrap().spacing, 75);
+    click(&ctx, &mut app, 575., 99.);
+    assert!(
+        Expression::ALL
+            .into_iter()
+            .all(|e| app.eye_thumbnails.contains_key(&e))
+    );
+    click(&ctx, &mut app, 690., 242.);
+    let chosen = app.settings.eyes.unwrap();
+    assert_eq!(chosen.expression, Expression::Unimpressed);
+    assert_eq!(chosen.placement, moved);
+    assert_eq!(chosen.spacing, 75);
+    click(&ctx, &mut app, 76., 722.);
+    assert_eq!(app.settings.eyes.unwrap().expression, Expression::Friendly);
+    click(&ctx, &mut app, 188., 722.);
+    assert_eq!(app.settings.eyes.unwrap(), chosen);
+    click(&ctx, &mut app, 700., 99.);
+    assert!(!app.export_snapshot().0.eyes.unwrap().visible && app.layer == Layer::Mouth);
+    click(&ctx, &mut app, 239., 99.);
+    assert_eq!(app.settings.eyes.unwrap(), chosen);
+    click(&ctx, &mut app, 740., 146.);
+    assert_eq!(
+        app.settings.eyes.unwrap().placement,
+        Eyes::default().placement
+    );
+    assert_eq!(app.settings.eyes.unwrap().expression, chosen.expression);
+    assert_eq!(app.settings.eyes.unwrap().spacing, 100);
+    click(&ctx, &mut app, 760., 99.);
+    assert!(app.settings.eyes.is_none() && app.layer == Layer::Mouth);
+    assert!(app.visible_photo().is_some());
 }

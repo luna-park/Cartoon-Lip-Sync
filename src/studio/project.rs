@@ -20,7 +20,7 @@ use tempfile::NamedTempFile;
 use tiny_skia::{IntSize, Pixmap};
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 const MAX_MANIFEST: u64 = 4 * 1024 * 1024;
 const MAX_PCM: u64 = 512 * 1024 * 1024;
 
@@ -51,12 +51,15 @@ pub struct Project {
     pub photo: Option<Picture>,
     pub visible: bool,
     pub editing_photo: bool,
+    pub editing_eyes: bool,
     pub filter: bool,
     pub position: f64,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Manifest {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    editing_eyes: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     edits: Vec<Span>,
     format: u32,
@@ -141,8 +144,10 @@ fn validate_placement(p: Placement) -> Result<()> {
 }
 
 fn file_version(settings: Settings, edits: &[Span]) -> u32 {
-    if settings.detect_speech {
+    if settings.eyes.is_some() {
         VERSION
+    } else if settings.detect_speech {
+        3
     } else if edits.is_empty() {
         1
     } else {
@@ -175,6 +180,19 @@ impl Manifest {
             "Invalid video settings"
         );
         validate_placement(s.placement)?;
+        ensure!(
+            !self.editing_eyes
+                || (s.eyes.is_some_and(|e| e.visible)
+                    && !self.photo.as_ref().is_some_and(|p| p.editing)),
+            "Invalid active eyes layer"
+        );
+        if let Some(eyes) = s.eyes {
+            validate_placement(eyes.placement)?;
+            ensure!(
+                (crate::eyes::MIN_SPACING..=crate::eyes::MAX_SPACING).contains(&eyes.spacing),
+                "Invalid eye spacing"
+            );
+        }
         ensure!(
             self.position.is_finite() && self.position >= 0.,
             "Invalid playback position"
@@ -248,6 +266,7 @@ impl Project {
     pub fn save(&self, path: &Path) -> Result<()> {
         ensure!(is_project(path), "Use the .cls file extension");
         let manifest = Manifest {
+            editing_eyes: self.editing_eyes,
             format: file_version(self.settings, &self.edits.0),
             edits: self.edits.0.as_ref().clone(),
             settings: self.settings,
@@ -342,6 +361,7 @@ impl Project {
         let mut result = Self {
             edits: Edits(Arc::new(manifest.edits)),
             settings: manifest.settings,
+            editing_eyes: manifest.editing_eyes,
             filter: manifest.filter,
             ..Default::default()
         };
@@ -440,6 +460,14 @@ mod tests {
             serde_json::from_slice(&read_entry(&mut archive, "project.json", MAX_MANIFEST)?)?;
         drop(archive);
         assert_eq!(manifest.format, 3);
+        p.settings.eyes = Some(Default::default());
+        let v4 = dir.path().join("eyes-with-vad.cls");
+        p.save(&v4)?;
+        let with_eyes = Project::open(&v4)?;
+        assert_eq!(with_eyes.settings, p.settings);
+        assert_eq!(with_eyes.edits, p.edits);
+        assert_eq!(with_eyes.clip.unwrap().vad.get(), Some(&mask));
+        p.settings.eyes = None;
         manifest.audio.as_mut().unwrap().vad_pauses = Some(vec![true; 31]);
         assert!(
             manifest
@@ -617,6 +645,57 @@ mod tests {
         p.save(&file)?;
         let loaded = Project::open(&file)?;
         assert!(loaded.clip.is_none() && loaded.editing_photo && loaded.photo.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn version_four_preserves_hidden_eyes_and_validates_geometry() -> Result<()> {
+        use crate::eyes::{Expression, Eyes};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("eyes.cls");
+        let mut project = Project::default();
+        for visible in [true, false] {
+            project.editing_eyes = visible;
+            project.settings.eyes = Some(Eyes {
+                expression: Expression::Angry,
+                spacing: 75,
+                visible,
+                placement: Placement {
+                    x: 12.,
+                    y: 19.,
+                    scale: 140.,
+                    angle: -34.,
+                },
+            });
+            project.save(&path)?;
+            let loaded = Project::open(&path)?;
+            assert_eq!(loaded.settings, project.settings);
+            assert_eq!(loaded.editing_eyes, visible);
+            let mut zip = ZipArchive::new(File::open(&path)?)?;
+            let mut manifest: Manifest =
+                serde_json::from_slice(&read_entry(&mut zip, "project.json", MAX_MANIFEST)?)?;
+            assert_eq!(manifest.format, 4);
+            manifest.format = 1;
+            assert!(manifest.validate().is_err());
+        }
+        let eyes = project.settings.eyes.unwrap();
+        let mut old = serde_json::to_value(eyes)?;
+        old.as_object_mut().unwrap().remove("spacing");
+        assert_eq!(serde_json::from_value::<Eyes>(old)?.spacing, 100);
+        for invalid in [64, 161] {
+            project.settings.eyes.as_mut().unwrap().spacing = invalid;
+            assert!(project.save(&path).is_err());
+        }
+        project.settings.eyes = Some(eyes);
+        project.settings.eyes.as_mut().unwrap().placement.scale = 0.;
+        assert!(project.save(&path).is_err());
+        project.settings.eyes = None;
+        project.save(&path)?;
+        let mut zip = ZipArchive::new(File::open(&path)?)?;
+        let json: serde_json::Value =
+            serde_json::from_slice(&read_entry(&mut zip, "project.json", MAX_MANIFEST)?)?;
+        assert_eq!(json["format"], 1);
+        assert!(json["settings"].get("eyes").is_none());
         Ok(())
     }
 }

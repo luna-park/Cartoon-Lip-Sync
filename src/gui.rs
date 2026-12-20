@@ -1,3 +1,4 @@
+mod eye_layer;
 mod handles;
 mod track;
 use crate::studio::edits::Edits;
@@ -94,6 +95,8 @@ struct Studio {
     editor: handles::Editor,
     photo: Option<Photo>,
     layer: Layer,
+    eye_thumbnails: std::collections::HashMap<crate::eyes::Expression, egui::TextureHandle>,
+    eye_preview: Option<(crate::eyes::Expression, u8, egui::TextureHandle)>,
     clip: Option<Arc<Clip>>,
     job: Option<mpsc::Receiver<Result<Done>>>,
     status: String,
@@ -488,17 +491,30 @@ impl Studio {
         let scale = (area.width() / s.width as f32).min(area.height() / s.height as f32);
         let r =
             Rect::from_center_size(area.center(), vec2(s.width as f32, s.height as f32) * scale);
-        let selection = if self.layer == Layer::Background
+        let selection = if self.layer == Layer::Eyes
+            && let Some(eyes) = &mut self.settings.eyes
+        {
+            self.editor.interact(
+                ui,
+                r,
+                &mut eyes.placement,
+                handles::Bounds::Eyes(eyes.spacing),
+            )
+        } else if self.layer == Layer::Background
             && let Some(photo) = self.photo.as_mut()
         {
             let size = photo.fitted_size(r);
-            self.editor
-                .interact(ui, r, &mut photo.picture.placement, Some(size))
+            self.editor.interact(
+                ui,
+                r,
+                &mut photo.picture.placement,
+                handles::Bounds::Picture(size),
+            )
         } else {
             self.editor
-                .interact(ui, r, &mut self.settings.placement, None)
+                .interact(ui, r, &mut self.settings.placement, handles::Bounds::Mouth)
         };
-        let geometry = handles::Geometry::new(self.settings.placement, r, None);
+        let geometry = handles::Geometry::new(self.settings.placement, r, handles::Bounds::Mouth);
         let p = ui.painter();
         p.rect_filled(area, 12, C::from_rgb(12, 14, 20));
         if let Some([a, b, c]) = s.background() {
@@ -518,6 +534,7 @@ impl Studio {
         if let Some(photo) = self.visible_photo() {
             photo.paint(ui, r);
         }
+        self.paint_eyes(ui, r);
         let frame = self.current_frame();
         let Some(pose) = self
             .timeline
@@ -681,17 +698,16 @@ impl eframe::App for Studio {
             ui.ctx().request_repaint_after(Duration::from_millis(40));
         }
         self.transport(ui, left, h);
-        let offset = if self.photo.is_some() {
-            self.layer_bar(ui, rect(24., 80., left, 38.));
-            44.
+        self.layer_bar(ui, rect(24., 80., left, 38.));
+        let offset = 44.;
+        let bar = rect(24., 80. + offset, left, 44.);
+        if self.layer == Layer::Eyes
+            && let Some(eyes) = &mut self.settings.eyes
+        {
+            handles::toolbar(ui, bar, &mut eyes.placement, Some(&mut eyes.spacing));
         } else {
-            0.
-        };
-        handles::toolbar(
-            ui,
-            rect(24., 80. + offset, left, 44.),
-            self.active_placement(),
-        );
+            handles::toolbar(ui, bar, self.active_placement(), None);
+        }
         let extra = if self.track.open && !self.timeline.is_empty() {
             track::EXTRA
         } else {
