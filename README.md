@@ -6,7 +6,7 @@
 
 <p align="center">
   Turn a voice recording into a talking character on Windows.<br>
-  <a href="https://github.com/luna-park/Cartoon-Lip-Sync/releases/tag/v0.7.0">Download v0.7.0 for Windows x64</a> · <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
+  <a href="https://github.com/luna-park/Cartoon-Lip-Sync/releases/tag/v0.8.0">Download v0.8.0 for Windows x64</a> · <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 
 Cartoon Lip Sync picks mouth shapes from audio and lets you adjust the timing frame by frame. Choose one of four mouth styles and add an optional pair of eyes and eyebrows. Place them independently on a photo or a solid background and preview the animation with sound. Processing runs locally. No account, transcript or language selection is required.
 
-Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releases/download/v0.7.0/CartoonLipSync-0.7.0-win64.zip), extract the whole folder, then run `CartoonLipSync.exe`. No installation or first-run download is required. The interface is in English. A [Russian guide](README.ru.md) is also available.
+Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releases/download/v0.8.0/CartoonLipSync-0.8.0-win64.zip), extract the whole folder, then run `CartoonLipSync.exe`. No installation or first-run download is required. The interface is in English. A [Russian guide](README.ru.md) is also available.
 
 ## Make your first clip
 
@@ -25,7 +25,13 @@ Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releas
 3. Choose Cutout (default), Toon, Comic or MouthPark. Older projects using Pop or Ink now open with Toon or Comic respectively. Open **Visemes** to edit the mouth shapes. Select a block and pick a replacement, or drag a boundary to adjust timing. Use the arrow keys to step through frames and **Ctrl+Z** to undo.
 4. Save the editable scene with **Ctrl+S**. Choose an output format and click the export button to render it.
 
-## Eyes and eyebrows in 0.7.0
+## Viseme editing in 0.8.0
+
+In **Visemes**, drag a boundary across as many neighboring blocks as needed. Drag back before releasing to restore the part you no longer cover. For backing vocals or a phone tone, select the interval and press **Delete**. With no selection, Delete clears the block at the playhead. The gap follows **Hide mouth during pauses** and switches between Hidden and Rest without shifting the audio. **Hide** always hides the mouth. **Revert** restores automatic timing.
+
+Save your project in 0.8.0 to keep gaps linked to the pause setting. If you resave it in 0.7.0, each gap becomes a fixed Hidden or Rest pose.
+
+## Eyes and eyebrows
 
 Click **+ Eyes** above the preview and open the **Friendly** menu to pick one of 12 expressions. The eyes and eyebrows move, rotate and scale together. The expression stays fixed throughout the clip, even when the mouth disappears during pauses.
 

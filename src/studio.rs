@@ -260,7 +260,7 @@ impl Clip {
 
     pub fn edited_timeline(&self, s: Settings, edits: &Edits) -> Vec<Option<Pose>> {
         let mut frames = self.timeline(s);
-        edits.apply(&mut frames, s.fps, self.stereo.len() / 2);
+        edits.apply(&mut frames, s.fps, self.stereo.len() / 2, s.hide_silence);
         frames
     }
 

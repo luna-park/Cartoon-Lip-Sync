@@ -190,6 +190,7 @@ def assemble(folder, release, packages, version, revision):
         "Drop an audio file into the window. For noisy recordings, try Speech detection.\n"
         "Click + Eyes to add an expression. Adjust Spacing to change the distance between the eyes.\n"
         "Projects with eyes require version 0.7.0 or later, even when the eyes are hidden.\n"
+        "In Visemes, drag an edge across blocks or press Delete to clear the selection.\n"
         "Save your work as a .cls project. Recent paths are stored in data/recent.json.\n"
         "Before sharing this folder, clear Recent projects in the Project menu and check for personal files.\n"
         "For command-line help, run CartoonLipSync.exe --help.\n", encoding="utf-8-sig")
@@ -202,6 +203,7 @@ def assemble(folder, release, packages, version, revision):
         "Нажми Play для просмотра, Visemes для правки поз и Save для сохранения проекта .cls.\n"
         "Нажми + Eyes и выбери выражение. Поле Spacing меняет расстояние между глазами.\n"
         "Для проектов с глазами, даже скрытыми, нужна версия 0.7.0 или новее.\n"
+        "В Visemes потяни границу поверх соседних блоков или нажми Delete для очистки выделения.\n"
         "История путей находится в data/recent.json. Перед передачей папки проверь личные файлы\n"
         "и очисти список через Project → Recent projects → Clear list.\n"
         "Справка командной строки доступна по команде CartoonLipSync.exe --help.\n", encoding="utf-8-sig")

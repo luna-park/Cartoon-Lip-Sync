@@ -287,8 +287,12 @@ impl Studio {
                 self.automatic = c.timeline(self.settings);
             }
             self.timeline.clone_from(&self.automatic);
-            self.edits
-                .apply(&mut self.timeline, self.settings.fps, c.stereo.len() / 2);
+            self.edits.apply(
+                &mut self.timeline,
+                self.settings.fps,
+                c.stereo.len() / 2,
+                self.settings.hide_silence,
+            );
         }
     }
     fn controls(&mut self, ui: &mut Ui, x: f32, h: f32) {

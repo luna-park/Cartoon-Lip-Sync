@@ -268,7 +268,7 @@ impl Project {
         let manifest = Manifest {
             editing_eyes: self.editing_eyes,
             format: file_version(self.settings, &self.edits.0),
-            edits: self.edits.0.as_ref().clone(),
+            edits: self.edits.for_project(self.settings.hide_silence),
             settings: self.settings,
             filter: self.filter,
             position: self.position,
@@ -359,7 +359,7 @@ impl Project {
             "Unexpected project contents"
         );
         let mut result = Self {
-            edits: Edits(Arc::new(manifest.edits)),
+            edits: Edits::from_project(manifest.edits)?,
             settings: manifest.settings,
             editing_eyes: manifest.editing_eyes,
             filter: manifest.filter,

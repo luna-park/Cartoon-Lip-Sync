@@ -10,8 +10,17 @@ use egui::{Context, Event, PointerButton, RawInput};
 use std::fs;
 
 pub(super) fn drag(ctx: &Context, app: &mut Studio, a: Pos2, b: Pos2) {
+    drag_path(ctx, app, a, &[b]);
+}
+
+pub(super) fn drag_path(ctx: &Context, app: &mut Studio, a: Pos2, path: &[Pos2]) {
     let mut frame = eframe::Frame::_new_kittest();
-    for (pt, state) in [(a, None), (a, Some(true)), (b, None), (b, Some(false))] {
+    let end = *path.last().unwrap();
+    let steps = [(a, None), (a, Some(true))]
+        .into_iter()
+        .chain(path.iter().map(|&pt| (pt, None)))
+        .chain([(end, Some(false))]);
+    for (pt, state) in steps {
         let mut events = vec![Event::PointerMoved(pt)];
         if let Some(pressed) = state {
             events.push(Event::PointerButton {
@@ -374,6 +383,7 @@ fn english_controls_fit_the_minimum_window() {
             "Hide",
             "Revert",
             "Revert all",
+            "Delete",
             "Fit all",
             "Export PNG sequence",
         ],

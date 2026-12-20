@@ -1,4 +1,5 @@
 use super::*;
+use crate::studio::edits::Edit;
 use crate::{placement::Placement, studio::project::POSES};
 use egui::{Key, StrokeKind};
 use std::ops::Range;
@@ -23,15 +24,15 @@ pub(super) struct Track {
 enum Tool {
     Pose(Pose),
     Hide,
+    Delete,
     Auto,
 }
 enum Drag {
     Select(usize),
     Edge {
         boundary: usize,
-        limits: Range<usize>,
-        left: Option<Pose>,
-        right: Option<Pose>,
+        left: Edit,
+        right: Edit,
         base: Edits,
     },
 }
@@ -156,10 +157,19 @@ impl Studio {
         }
         lo..hi
     }
-    fn edit_frames(&mut self, range: Range<usize>, pose: Option<Option<Pose>>) {
+    fn edge_value(&self, frame: usize) -> Edit {
+        // Preserve the difference between a gap and an explicitly hidden or closed pose.
+        self.edits
+            .at(frame, self.settings.fps, self.samples())
+            .unwrap_or_else(|| match self.timeline[frame] {
+                None | Some(Pose::Rest) => Edit::Gap,
+                pose => Edit::Fixed(pose),
+            })
+    }
+    fn edit_frames(&mut self, range: Range<usize>, pose: Option<Edit>) {
         self.stop();
         let samples = self.samples();
-        self.edits.assign(range, self.settings.fps, samples, pose);
+        self.edits.set(range, self.settings.fps, samples, pose);
         self.refresh_timeline(self.settings, true);
     }
     fn lane_input(&mut self, ui: &mut Ui, lane: Rect, scale: f32) {
@@ -202,9 +212,8 @@ impl Studio {
                 {
                     Drag::Edge {
                         boundary: k,
-                        limits: self.segment(k - 1).start..self.segment(k).end,
-                        left: self.timeline[k - 1],
-                        right: self.timeline[k],
+                        left: self.edge_value(k - 1),
+                        right: self.edge_value(k),
                         base: self.edits.clone(),
                     }
                 } else {
@@ -223,14 +232,15 @@ impl Studio {
                     }
                     Drag::Edge {
                         boundary,
-                        limits,
                         left,
                         right,
                         base,
                     } => {
                         let k = *boundary;
-                        let target =
-                            (offset(pt.x).round() as usize).clamp(limits.start + 1, limits.end - 1);
+                        let x = pt.x.clamp(lane.left(), lane.right());
+                        let target = (offset(x).round() as usize).min(n);
+                        // Repaint from the original seam on every move, even after
+                        // crossing whole blocks. Dragging back restores their contents.
                         self.edits = base.clone();
                         self.edit_frames(
                             k.min(target)..k.max(target),
@@ -302,7 +312,7 @@ impl Studio {
     fn palette(&mut self, ui: &mut Ui, area: Rect, active: bool) {
         let n = self.timeline.len();
         let current = self.current_frame();
-        let range = self.track.selected.clone().unwrap_or(current..current + 1);
+        let mut range = self.track.selected.clone().unwrap_or(current..current + 1);
         let style = self.settings.style;
         let width = area.width() / POSES.len() as f32;
         let mut command = None;
@@ -372,14 +382,33 @@ impl Studio {
             self.edit_frames(0..n, None);
             ui.ctx().request_repaint();
         }
+        let delete_key = active
+            && ui.is_enabled()
+            && self.track.drag.is_none()
+            && !ui.ctx().text_edit_focused()
+            && !ui.ctx().any_popup_open()
+            && ui.input_mut(|i| {
+                !i.pointer.any_down()
+                    && i.modifiers.is_none()
+                    && i.consume_key(egui::Modifiers::NONE, Key::Delete)
+            });
+        if button(ui, rect(x + 327., y, 69., 28.), "Delete", false, active) || delete_key {
+            if self.track.selected.is_none() {
+                range = self.segment(current);
+                self.track.selected = Some(range.clone());
+                self.track.anchor = Some(range.start);
+            }
+            command = Some(Tool::Delete);
+        }
         if let Some(value) = command {
             self.seek_frame(range.start);
             self.track.reveal(range.start, n);
             self.edit_frames(
                 range.clone(),
                 match value {
-                    Tool::Pose(p) => Some(Some(p)),
-                    Tool::Hide => Some(None),
+                    Tool::Pose(p) => Some(Edit::Fixed(Some(p))),
+                    Tool::Hide => Some(Edit::Fixed(None)),
+                    Tool::Delete => Some(Edit::Gap),
                     Tool::Auto => None,
                 },
             );
@@ -390,11 +419,13 @@ impl Studio {
         } else {
             format!("{} - {}", range.start + 1, range.end)
         };
-        label(ui, x + 330., y + 14., 12., MUTED, &info);
-        if area.width() >= 635. {
+        if area.width() >= 580. {
+            label(ui, x + 404., y + 14., 12., MUTED, &info);
+        }
+        if area.width() >= 710. {
             label(
                 ui,
-                x + 436.,
+                x + 510.,
                 y + 14.,
                 12.,
                 MUTED,
@@ -440,7 +471,18 @@ impl Studio {
             if self.sink.is_some() {
                 self.track.reveal(self.current_frame(), n);
             }
+            // Pan a zoomed track while the dragged edge is held outside the lane.
             if active
+                && ui.is_enabled()
+                && matches!(self.track.drag, Some(Drag::Edge { .. }))
+                && let Some((pt, dt)) =
+                    ui.input(|i| i.pointer.interact_pos().map(|p| (p, i.stable_dt.min(0.05))))
+            {
+                let overshoot = pt.x - pt.x.clamp(lane.left(), lane.right());
+                let speed = (overshoot / 48.).clamp(-1., 1.);
+                self.track.start = (self.track.start + f64::from(speed * dt) * self.track.span)
+                    .clamp(0., total - self.track.span);
+            } else if active
                 && ui.is_enabled()
                 && let Some(pt) = ui.input(|i| i.pointer.hover_pos())
                 && wave.union(lane).contains(pt)
@@ -581,7 +623,7 @@ impl Studio {
             if !open {
                 self.track.span = total.min((wave.width() / 15.).floor() as f64);
                 self.track.reveal(self.current_frame(), n);
-                self.status = "Scroll to zoom. Drag to select frames or move a boundary.".into();
+                self.status = "Drag an edge to overwrite blocks. Delete clears the selection or current block.".into();
                 self.error = false;
             }
             ui.ctx().request_repaint();
@@ -630,6 +672,154 @@ mod tests {
     }
     fn x(frame: f32) -> f32 {
         44. + frame * 726. / 24.
+    }
+
+    fn blocks(ctx: &egui::Context) -> Studio {
+        let mut app = scene(ctx);
+        for (range, pose) in [
+            (0..4, Pose::Open),
+            (4..5, Pose::E),
+            (5..9, Pose::O),
+            (12..16, Pose::U),
+            (16..24, Pose::L),
+        ] {
+            app.edit_frames(range, Some(Edit::Fixed(Some(pose))));
+        }
+        app.saved = app.snapshot();
+        app
+    }
+
+    #[test]
+    fn drag_across_blocks_and_back_is_one_edit() {
+        let ctx = egui::Context::default();
+        let mut app = blocks(&ctx);
+        let point = |i: f32| pos2(x(i), 520.);
+        let original = app.timeline.clone();
+        let original_edits = app.edits.clone();
+        // Sweep across one-frame E, O, a gap and U, then return partway before releasing.
+        super::super::qa::drag_path(
+            &ctx,
+            &mut app,
+            point(4.),
+            &[point(5.), point(19.), point(14.)],
+        );
+        assert_eq!(&app.timeline[..14], &[Some(Pose::Open); 14]);
+        assert_eq!(app.timeline[14..], original[14..]);
+        key(&ctx, &mut app, Key::Z, egui::Modifiers::COMMAND);
+        assert_eq!(app.edits, original_edits);
+        assert_eq!(app.timeline, original);
+        key(&ctx, &mut app, Key::Y, egui::Modifiers::COMMAND);
+        assert_eq!(app.timeline[13], Some(Pose::Open));
+        key(&ctx, &mut app, Key::Z, egui::Modifiers::COMMAND);
+        drag(&ctx, &mut app, point(16.), point(2.));
+        assert_eq!(&app.timeline[..2], &original[..2]);
+        assert_eq!(app.timeline[2..], [Some(Pose::L); 22]);
+        drag(&ctx, &mut app, point(2.), point(0.));
+        assert_eq!(app.timeline, [Some(Pose::L); 24]);
+        key(&ctx, &mut app, Key::Z, egui::Modifiers::COMMAND);
+        drag(&ctx, &mut app, point(2.), point(24.));
+        assert_eq!(app.timeline, [Some(Pose::Open); 24]);
+        assert_eq!(app.current_frame(), 23);
+    }
+
+    #[test]
+    fn dragging_beyond_zoomed_view_continues_into_next_blocks() {
+        let ctx = egui::Context::default();
+        let mut app = blocks(&ctx);
+        app.track.span = 8.;
+        let outside = pos2(822., 520.);
+        super::super::qa::drag_path(&ctx, &mut app, pos2(407., 520.), &[outside; 24]);
+        assert!(app.track.start > 0.);
+        assert!(app.timeline[..10].iter().all(|&p| p == Some(Pose::Open)));
+        assert_eq!(app.timeline[23], Some(Pose::L));
+    }
+
+    #[test]
+    fn delete_then_revert_restores_automatic_poses() {
+        let ctx = egui::Context::default();
+        let mut app = scene(&ctx);
+        let mut clip = Clip::test_clip();
+        clip.stereo.fill(0.25);
+        app.install_clip(Some(Arc::new(clip)), 0.);
+        app.settings.hide_silence = false;
+        app.refresh_timeline(Settings::default(), true);
+        click(&ctx, &mut app, x(7.5), 520.);
+        key(&ctx, &mut app, Key::Delete, egui::Modifiers::NONE);
+        assert!(app.manual(7));
+        assert_eq!(app.timeline[7], Some(Pose::Rest));
+        click(&ctx, &mut app, 240., 610.);
+        assert!(app.edits.is_empty());
+        assert_eq!(app.timeline, app.automatic);
+    }
+
+    #[test]
+    fn delete_selection_then_extend_and_reopen() -> Result<()> {
+        let ctx = egui::Context::default();
+        let mut app = blocks(&ctx);
+        let old = app.timeline.clone();
+        drag(&ctx, &mut app, pos2(x(2.5), 520.), pos2(x(13.5), 520.));
+        key(&ctx, &mut app, Key::Delete, egui::Modifiers::NONE);
+        assert_eq!(app.timeline[2..14], [None; 12]);
+        assert_eq!(app.timeline[..2], old[..2]);
+        assert_eq!(app.timeline[14..], old[14..]);
+        key(&ctx, &mut app, Key::Z, egui::Modifiers::COMMAND);
+        assert_eq!(app.timeline, old);
+        key(&ctx, &mut app, Key::Y, egui::Modifiers::COMMAND);
+        drag(&ctx, &mut app, pos2(x(2.), 520.), pos2(x(6.), 520.));
+        // Extend the deleted interval as well, preserving its visibility rule.
+        drag(&ctx, &mut app, pos2(x(14.), 520.), pos2(x(18.), 520.));
+        assert_eq!(app.timeline[..6], [Some(Pose::Open); 6]);
+        assert_eq!(app.timeline[6..18], [None; 12]);
+        assert_eq!(app.timeline[18..], [Some(Pose::L); 6]);
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("song.cls");
+        for hide in [true, false] {
+            if app.settings.hide_silence != hide {
+                click(&ctx, &mut app, 838., 245.);
+            }
+            let expected = if hide { None } else { Some(Pose::Rest) };
+            assert_eq!(app.timeline[6..18], [expected; 12]);
+            app.snapshot().save(&path)?;
+            let project = Project::open(&path)?;
+            assert_eq!(project.edits, app.edits);
+            let clip = project.clip.as_ref().unwrap();
+            assert_eq!(
+                clip.edited_timeline(project.settings, &project.edits),
+                app.timeline
+            );
+            let settings = Settings {
+                fps: 60,
+                hide_silence: !hide,
+                ..project.settings
+            };
+            let frames = clip.edited_timeline(settings, &project.edits);
+            assert_eq!(frames.len(), 60);
+            assert_eq!(
+                frames[15..45],
+                [if hide { Some(Pose::Rest) } else { None }; 30]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn delete_button_targets_block_and_respects_closed_editor() {
+        let ctx = egui::Context::default();
+        let mut app = blocks(&ctx);
+        app.seek_frame(7);
+        click(&ctx, &mut app, 405., 610.);
+        assert_eq!(app.track.selected, Some(5..9));
+        assert_eq!(app.timeline[5..9], [None; 4]);
+        assert_eq!(app.timeline[4], Some(Pose::E));
+        click(&ctx, &mut app, 838., 245.);
+        assert_eq!(app.timeline[5..9], [Some(Pose::Rest); 4]);
+        click(&ctx, &mut app, 165., 610.);
+        assert_eq!(app.timeline[5..9], [None; 4]);
+        click(&ctx, &mut app, 320., 665.);
+        assert!(!app.track.open);
+        let before = app.edits.clone();
+        key(&ctx, &mut app, Key::Delete, egui::Modifiers::NONE);
+        assert_eq!(app.edits, before);
     }
 
     #[test]
