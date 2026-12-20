@@ -174,4 +174,4 @@ cargo build --locked
 - [Проверки, диагностика и размер сборки](docs/build-signal.md) · [Справочник Makefile](makefile.md)
 - [Спецификация 0.1.0 - 0.5.0](docs/spec/0002-mvp.md) · [Выбор ONNX](docs/decisions/0003-onnx.md)
 - [Замеры автоматической синхронизации](docs/speech-quality.md)
-- [Исследование и планы](PLAN.md) · [Реестр дефектов](docs/known-bugs.md) · [Правила проекта](AGENTS.md)
+- [Дорожная карта до 1.0.0](ROADMAP.md) · [История и исследования](PLAN.md) · [Реестр дефектов](docs/known-bugs.md) · [Правила проекта](AGENTS.md)

@@ -67,7 +67,7 @@ cargo run --locked -- generate scene.cls outputs/frames --png-sequence
 - `make verify-media` checks exported media with FFmpeg and ffprobe. It requires the model above and Python 3.10+.
 - `make release` builds and verifies a portable Windows ZIP locally. Both ONNX models are embedded in the EXE. Extract the entire archive and launch `CartoonLipSync.exe`. No first-run download is needed.
 
-Releases are built and published manually. See the [Makefile reference](makefile.md), [portable build guide](docs/portable.md), [CLI reference](docs/cli.md) and [project format](docs/spec/0003-project-files.md) in Russian.
+Releases are built and published manually. See the [roadmap to 1.0.0](ROADMAP.md), [Makefile reference](makefile.md), [portable build guide](docs/portable.md), [CLI reference](docs/cli.md) and [project format](docs/spec/0003-project-files.md) in Russian.
 
 ## License
 
