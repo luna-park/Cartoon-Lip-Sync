@@ -213,7 +213,7 @@ def assemble(folder, release, packages, version, revision):
     return files
 
 
-def sample_project(path):
+def sample_project(path, *, eyes=False):
     # Twelve frames. VAD silences frames 4-9. A manual MBP wins on 6-7.
     placement = dict(x=50, y=50, scale=100, angle=0)
     settings = dict(style="Cutout", placement=placement, width=160, height=90, fps=24,
@@ -224,10 +224,50 @@ def sample_project(path):
     photo = dict(width=16, height=9, fit="Cover", placement=placement, visible=True, editing=False)
     scene = dict(format=3, audio=audio, settings=settings, photo=photo, position=0, filter=False,
                  edits=[dict(start=10000, end=14000, pose=1)])
+    if eyes:
+        scene["format"] = 4
+        settings["eyes"] = dict(expression="Surprised", spacing=75, visible=True,
+                                placement=dict(placement, angle=90))
     with zipfile.ZipFile(path, "x", zipfile.ZIP_DEFLATED) as z:
         z.writestr("project.json", json.dumps(scene))
         z.writestr("stereo.f32le", struct.pack("<ff", 0.125, 0.125)*24000)
-        z.writestr("photo.rgba", bytes((52, 158, 220, 255))*16*9)
+        # Premultiplied RGBA. A translucent photo reveals compositing order and alpha loss.
+        pixel = (26, 79, 110, 128) if eyes else (52, 158, 220, 255)
+        z.writestr("photo.rgba", bytes(pixel)*16*9)
+
+
+def scene_frames(cwd, folder, env, cli, name):
+    frames = name + "-frames"
+    cli("generate", name + ".cls", frames, "--png-sequence")
+    raw = subprocess.check_output(
+        [folder / "ffmpeg.exe", "-nostdin", "-v", "error", "-xerror", "-i",
+         frames + "/frame-%06d.png", "-pix_fmt", "rgba", "-f", "rawvideo", "-"],
+        cwd=cwd, env=env, timeout=60)
+    size = 160*90*4
+    require(len(raw) == 12*size, f"wrong frame count for {name}")
+    return [raw[i:i+size] for i in range(0, len(raw), size)]
+
+
+def check_eye_frame(frame, pose, number):
+    def pixel(x, y):
+        start = 4*(160*y+x)
+        return tuple(frame[start:start+4])
+
+    # The photo is stored premultiplied and exported as straight RGBA.
+    bg = pixel(20, 10)
+    require(bg[3] == 128 and all(abs(a-b) <= 1 for a, b in zip(bg, (52, 158, 220))),
+            f"wrong photo or alpha on frame {number}")
+    # At 90 degrees and 75% spacing the pupils lie on a vertical axis.
+    # An open Cutout mouth covers both pupils. Rest and MBP leave them visible.
+    if pose == "A":
+        require(pixel(79, 30) == (255, 254, 250, 255) and pixel(79, 60) == (37, 36, 37, 255),
+                f"mouth must cover eyes on frame {number}")
+    else:
+        require(all(pixel(79, y) == (48, 47, 51, 255) for y in (30, 60))
+                and all(pixel(79, y) == (255, 255, 255, 255) for y in (24, 66)),
+                f"wrong eye position or visibility on frame {number}")
+    if pose == "-":
+        require(pixel(80, 45) == bg, f"mouth visible in pause on frame {number}")
 
 
 def check_scene(cwd, folder, env, cli):
@@ -237,20 +277,22 @@ def check_scene(cwd, folder, env, cli):
                 "6 MBP", "8 rest", "9 rest", "10 AI", "13 rest"]
     require((cwd / "scene.dat").read_text(encoding="ascii").splitlines() == expected,
             "project timing, VAD or manual overrides changed")
-    cli("generate", "project.cls", "scene-frames", "--png-sequence")
-    raw = subprocess.check_output(
-        [folder / "ffmpeg.exe", "-nostdin", "-v", "error", "-xerror", "-i",
-         "scene-frames/frame-%06d.png", "-pix_fmt", "rgba", "-f", "rawvideo", "-"],
-        cwd=cwd, env=env, timeout=60)
-    size = 160*90*4
-    require(len(raw) == 12*size, "wrong project frame count")
+    poses = "rAA--rr--AAA"
+    frames = scene_frames(cwd, folder, env, cli, "project")
     bg = bytes((52, 158, 220, 255))
-    for i, pose in enumerate("rAA--rr--AAA"):
-        frame = raw[i*size:(i+1)*size]
+    for i, (frame, pose) in enumerate(zip(frames, poses, strict=True)):
         require(frame[4*(10*160+20):4*(10*160+21)] == bg, f"wrong photo on frame {i+1}")
-        changed = sum(frame[j:j+4] != bg for j in range(0, size, 4))
+        changed = sum(frame[j:j+4] != bg for j in range(0, len(frame), 4))
         ok = {"-": changed == 0, "A": changed > 350, "r": 0 < changed < 350}
         require(ok[pose], f"wrong project pose on frame {i+1} ({changed} pixels)")
+
+    sample_project(cwd / "eyes.cls", eyes=True)
+    cli("generate", "eyes.cls", "eyes.dat")
+    require((cwd / "eyes.dat").read_bytes() == (cwd / "scene.dat").read_bytes(),
+            "eyes changed DAT keys")
+    eyes = scene_frames(cwd, folder, env, cli, "eyes")
+    for number, (frame, pose) in enumerate(zip(eyes, poses, strict=True), 1):
+        check_eye_frame(frame, pose, number)
 
 
 def check_windowed(exe):
@@ -313,7 +355,7 @@ def verify(archive, files, version, root):
     require(len(list((cwd / "frames").glob("*.png"))) == 48, "wrong PNG count")
     require(not any(name.lower().startswith("tools/") or "rhubarb" in name.lower()
                     or "/sphinx/" in name.lower() for name in names), "obsolete comparison assets")
-    print("Extracted ZIP verified with empty PATH: CLS with background and edits, VAD, MP4, MOV, WebM, DAT, PNG")
+    print("Extracted ZIP verified with empty PATH: CLS v3 and v4 with eyes, background, edits, VAD, MP4, MOV, WebM, DAT, PNG")
 
 
 def output_directory():

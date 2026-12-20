@@ -10,6 +10,42 @@ import zipfile
 import build_release as release
 
 
+class EyeSceneTest(unittest.TestCase):
+    def test_project_versions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for version in (3, 4):
+                path = Path(tmp) / f"{version}.cls"
+                release.sample_project(path, eyes=version == 4)
+                with zipfile.ZipFile(path) as archive:
+                    scene = json.loads(archive.read("project.json"))
+                self.assertEqual(scene["format"], version)
+                self.assertEqual("eyes" in scene["settings"], version == 4)
+                if version == 4:
+                    eyes = scene["settings"]["eyes"]
+                    self.assertEqual((eyes["spacing"], eyes["placement"]["angle"]), (75, 90))
+
+    def test_reject_corrupt_layers(self):
+        frame = bytearray((51, 157, 219, 128)) * (160*90)
+
+        def put(x, y, rgba):
+            start = 4*(160*y+x)
+            frame[start:start+4] = bytes(rgba)
+
+        for y in (30, 60):
+            put(79, y, (48, 47, 51, 255))
+        for y in (24, 66):
+            put(79, y, (255, 255, 255, 255))
+        release.check_eye_frame(frame, "-", 4)
+        with self.assertRaisesRegex(ValueError, "cover eyes"):
+            release.check_eye_frame(frame, "A", 2)
+        for x, y, error in [(79, 30, "position"), (20, 10, "alpha"), (80, 45, "pause")]:
+            with self.subTest(error=error):
+                broken = frame.copy()
+                broken[4*(160*y+x)+3] = 0
+                with self.assertRaisesRegex(ValueError, error):
+                    release.check_eye_frame(broken, "-", 4)
+
+
 class CandidateTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
