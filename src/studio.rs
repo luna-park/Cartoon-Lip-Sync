@@ -238,18 +238,24 @@ impl Clip {
                 }
             }
         }
-        let mut frames: Vec<_> = frames.into_iter().map(Some).collect();
-        crate::articulation::apply_silence(&mut frames, &self.stereo, fps, settings.hide_silence);
+        crate::articulation::apply_silence(&mut frames, &self.stereo, fps);
         if settings.detect_speech
             && let Some(silent) = self.vad.get()
         {
             for (i, p) in frames.iter_mut().enumerate() {
                 if vad::in_pause(silent, i, fps) {
-                    *p = (!settings.hide_silence).then_some(Pose::Rest);
+                    *p = Pose::Rest;
                 }
             }
         }
+        // Only automatic closures disappear. The editor and exporter apply manual edits next.
         frames
+            .into_iter()
+            .map(|pose| {
+                let hidden = settings.hide_silence && matches!(pose, Pose::Rest | Pose::Closed);
+                (!hidden).then_some(pose)
+            })
+            .collect()
     }
 
     pub fn edited_timeline(&self, s: Settings, edits: &Edits) -> Vec<Option<Pose>> {
@@ -523,7 +529,14 @@ mod tests {
                 let time = (i as f64 + 0.5) / fps as f64;
                 let pause = (0.256..0.512).contains(&time);
                 assert_eq!(masked[i], if pause { None } else { base[i] });
-                assert_eq!(closed[i], if pause { Some(Pose::Rest) } else { base[i] });
+                assert_eq!(
+                    closed[i],
+                    if pause || i == 0 {
+                        Some(Pose::Rest)
+                    } else {
+                        base[i]
+                    }
+                );
                 assert_eq!(
                     manual[i],
                     if (8. / 24.0..10. / 24.0).contains(&time) {
@@ -575,9 +588,9 @@ mod tests {
             enhanced: true,
             ..Default::default()
         });
-        assert_eq!(enhanced[0], Some(Pose::Rest));
+        assert_eq!(enhanced[0], None);
         assert_eq!(base[3], Some(Pose::Other));
-        assert_eq!(enhanced[3], Some(Pose::Closed));
+        assert_eq!(enhanced[3], None);
         assert_eq!(base, clip.timeline(Settings::default()));
         assert_eq!(enhanced.len(), base.len());
     }
@@ -598,6 +611,7 @@ mod tests {
                         style,
                         fps,
                         enhanced,
+                        hide_silence: false,
                         ..Default::default()
                     };
                     let frames = clip.timeline(settings);
@@ -647,6 +661,7 @@ mod tests {
         for enhanced in [false, true] {
             let settings = Settings {
                 style: Style::Cutout,
+                hide_silence: false,
                 enhanced,
                 ..Default::default()
             };
@@ -682,18 +697,15 @@ mod tests {
     }
 
     #[test]
-    fn hide_silence_only_for_long_continuous_intervals() {
+    fn hide_all_automatic_closures_without_changing_timing() {
         let mut clip = Clip::test_clip();
         clip.stereo.fill(0.2);
-        clip.poses.fill(Pose::Closed);
-        clip.mouthpark.fill(Pose::Closed);
-        // Initial 150 ms, just under 150 ms, exactly 150 ms, and a quiet tail.
-        clip.stereo[..14400].fill(0.);
-        clip.stereo[19200..33598].fill(0.);
-        clip.stereo[38400..52800].fill(0.01);
-        for pair in clip.stereo[57600..76800].as_chunks_mut::<2>().0 {
-            *pair = [0., 0.02];
-        }
+        clip.mouthpark.fill(Pose::Open);
+        clip.mouthpark[8..14].fill(Pose::Rest);
+        clip.mouthpark[14..20].fill(Pose::Closed);
+        clip.mouthpark[20..24].fill(Pose::Clenched);
+        // Exactly 45 ms inside speech, followed later by a long quiet tail.
+        clip.stereo[48000..52320].fill(0.);
         clip.stereo[81600..].fill(0.);
         clip.stereo.extend([0., 0.]);
         for style in [Style::Cutout, Style::MouthPark, Style::Comic, Style::Toon] {
@@ -712,19 +724,18 @@ mod tests {
                     let hidden = clip.timeline(settings);
                     assert_eq!(base.len(), fps + 1);
                     assert_eq!(hidden.len(), base.len());
-                    for (i, &frame) in hidden.iter().enumerate() {
-                        let t = (i as f64 + 0.5) / fps as f64;
-                        let quiet = t < 0.15 || (0.4..0.55).contains(&t) || t >= 0.85;
-                        assert_eq!(frame.is_none(), quiet, "fps={fps}, frame={i}");
-                        if !quiet {
-                            assert_eq!(frame, base[i]);
+                    assert!(base.contains(&Some(Pose::Closed)));
+                    assert!(hidden.contains(&Some(Pose::Clenched)));
+                    for (i, (&visible, &original)) in hidden.iter().zip(&base).enumerate() {
+                        let time = (i as f64 + 0.5) / fps as f64;
+                        if i == 0 || (0.5..0.545).contains(&time) || time >= 0.85 {
+                            assert_eq!(original, Some(Pose::Rest));
                         }
-                        if (0.2..0.34997).contains(&t) {
-                            assert_eq!(frame, Some(Pose::Rest));
-                        }
-                        if (0.6..0.8).contains(&t) {
-                            assert_eq!(frame, Some(Pose::Closed));
-                        }
+                        let expected = match original.unwrap() {
+                            Pose::Closed | Pose::Rest => None,
+                            _ => original,
+                        };
+                        assert_eq!(visible, expected, "{style:?} fps={fps} frame={i}");
                     }
                 }
             }
@@ -732,17 +743,15 @@ mod tests {
     }
 
     #[test]
-    fn hide_silence_keeps_rest_predictions_during_sound() {
-        let mut clip = Clip::test_clip();
-        clip.stereo.fill(0.15);
-        let s = Settings {
-            hide_silence: true,
-            ..Default::default()
-        };
-        assert!(clip.timeline(s).iter().all(|&p| p == Some(Pose::Rest)));
-        clip.stereo.fill(0.);
-        assert!(clip.timeline(s).iter().all(Option::is_none));
+    fn manual_rest_and_mbp_override_automatic_hiding() {
+        let clip = Clip::test_clip();
+        let mut edits = Edits::default();
+        edits.assign(0..1, 24, 48000, Some(Some(Pose::Rest)));
+        edits.assign(1..2, 24, 48000, Some(Some(Pose::Closed)));
+        let frames = clip.edited_timeline(Settings::default(), &edits);
+        assert_eq!(&frames[..3], &[Some(Pose::Rest), Some(Pose::Closed), None]);
     }
+
     #[test]
     fn invalid_settings_rejected_before_decode() {
         for arg in ["--fps=0", "--size=13x20", "--color=FF11GG"] {

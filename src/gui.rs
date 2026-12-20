@@ -334,7 +334,7 @@ impl Studio {
             "Hide mouth during pauses",
         );
         hide.on_hover_text(
-            "Hide the mouth during quiet intervals of at least 150 ms and pauses found by speech detection. The background stays visible.",
+            "Hide automatic Rest and MBP poses, including the first frame and pauses. Manually assigned poses stay visible.",
         );
         let mut detect = self.settings.detect_speech;
         let response = checkbox(258., &mut detect, "Speech detection");

@@ -39,7 +39,7 @@ Click **+ Eyes** above the preview and open the **Friendly** menu to pick one of
 
 A `.cls` project contains the audio, picture, analysis, layer settings and manual edits. **Hidden pictures and the entire recording are still in the file.** Share an exported clip if you only want to share the result.
 
-The optional **Speech detection** switch uses Silero VAD to suppress mouth movement during pauses. **Hide mouth during pauses** hides the mouth instead of drawing a closed pose. Music, tones and very quiet speech can affect the result. Manual edits take priority.
+The optional **Speech detection** switch uses Silero VAD to suppress mouth movement during pauses. **Hide mouth during pauses** hides automatic Rest and MBP poses, including the first frame and lip closures during speech. Manually assigned poses remain visible. Music, tones and very quiet speech can affect the result. Manual edits take priority.
 
 ## Export
 

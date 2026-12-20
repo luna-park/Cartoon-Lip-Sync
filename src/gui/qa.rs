@@ -37,6 +37,38 @@ fn click(ctx: &Context, app: &mut Studio, x: f32, y: f32) {
 }
 
 #[test]
+fn hiding_automatic_rest_preserves_manual_closures_after_reopening() -> Result<()> {
+    let ctx = Context::default();
+    let mut app = Studio::default();
+    let mut clip = Clip::test_clip();
+    clip.path = "voice.wav".into();
+    clip.stereo.fill(0.25);
+    app.install_clip(Some(Arc::new(clip)), 0.);
+    app.edits.assign(1..2, 24, 48000, Some(Some(Pose::Rest)));
+    app.edits.assign(2..3, 24, 48000, Some(Some(Pose::Closed)));
+    app.refresh_timeline(app.settings, true);
+    let expected = [None, Some(Pose::Rest), Some(Pose::Closed), None];
+    assert_eq!(app.timeline[..4], expected);
+    click(&ctx, &mut app, 838., 245.);
+    assert_eq!(app.timeline[0], Some(Pose::Rest));
+    assert_eq!(app.timeline[2], Some(Pose::Closed));
+    click(&ctx, &mut app, 838., 245.);
+    assert_eq!(app.timeline[..4], expected);
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("manual.cls");
+    app.snapshot().save(&path)?;
+    let mut loaded = Studio::default();
+    loaded.restore(&ctx, Some(path.clone()), Project::open(&path)?);
+    let clip = loaded.clip.as_ref().unwrap();
+    assert_eq!(
+        loaded.timeline,
+        clip.edited_timeline(loaded.settings, &loaded.edits)
+    );
+    assert_eq!(loaded.timeline[..4], expected);
+    Ok(())
+}
+
+#[test]
 fn gestures_preserve_inactive_layer_and_export_snapshot() {
     let ctx = Context::default();
     let mut app = Studio::default();
@@ -94,6 +126,8 @@ struct Scene {
     hide_silence: bool,
     #[serde(default)]
     manual: bool,
+    #[serde(default)]
+    rest_probe: bool,
 }
 fn placement([x, y, scale, angle]: [f32; 4]) -> Placement {
     assert!((0.0..=100.0).contains(&x) && (0.0..=100.0).contains(&y));
@@ -139,6 +173,12 @@ fn export_scene() -> Result<()> {
         click(&ctx, &mut app, 700., 99.);
     }
     app.install_clip(Some(Arc::new(clip)), 0.);
+    if scene.rest_probe {
+        let samples = app.clip.as_ref().unwrap().stereo.len() / 2;
+        app.edits
+            .assign(12..13, app.settings.fps, samples, Some(Some(Pose::Rest)));
+        app.refresh_timeline(app.settings, true);
+    }
     if scene.manual {
         let samples = app.clip.as_ref().unwrap().stereo.len() / 2;
         for (start, pose) in [(0, Some(Pose::Open)), (3, Some(Pose::Closed)), (6, None)] {

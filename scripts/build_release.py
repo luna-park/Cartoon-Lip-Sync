@@ -258,7 +258,7 @@ def check_eye_frame(frame, pose, number):
     require(bg[3] == 128 and all(abs(a-b) <= 1 for a, b in zip(bg, (52, 158, 220))),
             f"wrong photo or alpha on frame {number}")
     # At 90 degrees and 75% spacing the pupils lie on a vertical axis.
-    # An open Cutout mouth covers both pupils. Rest and MBP leave them visible.
+    # An open Cutout mouth covers both pupils. Hidden frames and manual MBP leave them visible.
     if pose == "A":
         require(pixel(79, 30) == (255, 254, 250, 255) and pixel(79, 60) == (37, 36, 37, 255),
                 f"mouth must cover eyes on frame {number}")
@@ -277,7 +277,7 @@ def check_scene(cwd, folder, env, cli):
                 "6 MBP", "8 rest", "9 rest", "10 AI", "13 rest"]
     require((cwd / "scene.dat").read_text(encoding="ascii").splitlines() == expected,
             "project timing, VAD or manual overrides changed")
-    poses = "rAA--rr--AAA"
+    poses = "-AA--rr--AAA"
     frames = scene_frames(cwd, folder, env, cli, "project")
     bg = bytes((52, 158, 220, 255))
     for i, (frame, pose) in enumerate(zip(frames, poses, strict=True)):

@@ -1,10 +1,9 @@
 use crate::Pose;
 
-/// Final override on the preview/export timeline, using unfiltered stereo PCM.
-pub fn apply_silence(poses: &mut [Option<Pose>], stereo: &[f32], fps: usize, hide: bool) {
+/// Mark quiet intervals before deciding which automatic poses are visible.
+pub fn apply_silence(poses: &mut [Pose], stereo: &[f32], fps: usize) {
     const RATE: usize = 48_000;
     const CLOSE: usize = RATE * 45 / 1000;
-    const HIDE: usize = RATE * 150 / 1000;
     let threshold = 10_f32.powf(-35.0 / 20.0);
     let samples = stereo.as_chunks::<2>().0;
     // First frame whose centre is at or after this sample.
@@ -15,17 +14,12 @@ pub fn apply_silence(poses: &mut [Option<Pose>], stereo: &[f32], fps: usize, hid
             return;
         }
         // Apply to the entire interval, without delaying its start by the threshold.
-        let pose = if hide && duration >= HIDE {
-            None
-        } else {
-            Some(Pose::Rest)
-        };
         let stop = if end == samples.len() {
             poses.len()
         } else {
             first_frame(end)
         };
-        poses[first_frame(start)..stop].fill(pose);
+        poses[first_frame(start)..stop].fill(Pose::Rest);
     };
     let mut start = 0;
     for (i, &[left, right]) in samples.iter().enumerate() {

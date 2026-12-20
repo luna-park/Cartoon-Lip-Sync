@@ -90,7 +90,19 @@ def streams(path, reference, width, height):
                 audio_similarity=dot/norm, alpha_checked=mov)
 
 
-def verify(path, reference, hide):
+def hidden_indices(exe, source, run):
+    # Compare against the same analysis with automatic poses visible.
+    dat = run / "automatic.dat"
+    subprocess.run([exe, "generate", source, dat, "--cutout", "--enhance", f"--fps={FPS}"],
+                   cwd=ROOT, check=True)
+    keys = [line.split() for line in dat.read_text(encoding="ascii").splitlines()[1:]]
+    hidden = {i for (start, name), (stop, _) in zip(keys, keys[1:])
+              if name in ("rest", "MBP") for i in range(int(start)-1, int(stop)-1)}
+    require(all(i in hidden for i in range(2*FPS) if pause_ms(i)), "unexpected pose in silence")
+    return hidden
+
+
+def verify(path, reference, hidden_frames):
     mov = path.suffix == ".mov"
     result = streams(path, reference, WIDTH, HEIGHT)
     opts = ["-vf", "alphaextract"] if mov else []
@@ -102,7 +114,7 @@ def verify(path, reference, hide):
     for i in range(2 * FPS):
         frame = raw[i*size:(i+1)*size]
         duration = pause_ms(i)
-        invisible = hide and duration >= 150
+        invisible = i in hidden_frames
         if mov:
             require(frame[0] == 0 and max(frame) == (0 if invisible else 255),
                     f"invalid alpha or visibility at frame {i}")
@@ -179,10 +191,10 @@ def verify_scene(path, reference, w, h, visible):
         require(pixel(i, cx + 22*k, cy)[3] < 5, "transparent hole lost")
         require(pixel(i, w-2, cy)[3] < 5, "uncovered edge is opaque")
         require(pixel(i, 2, cy)[3] == (255 if w <= h else 0), "wrong clipping")
-        if pause_ms(i) >= 150:
-            require(pixel(i, cx, cy)[2] > 180, "photo lost in long pause")
+        if pause_ms(i) and i != 12:
+            require(pixel(i, cx, cy)[2] > 180, "photo lost in automatic pause")
 
-    # The closed mouth crosses the blue centre vertically during the short pause.
+    # A manual Rest at frame index 12 crosses the blue centre vertically in the short pause.
     def dark(x, y):
         rgba = pixel(12, x, y)
         return rgba[3] > 240 and max(rgba[:3]) < 110
@@ -209,7 +221,7 @@ def scenes(run, source, reference, report, inputs):
         scale = 100 * 0.9 * min(w, h) / 80 / min(w/120, h/80)
         recipe = dict(audio=str(source), picture=str(picture), size=[w, h],
                       mouth=[36, 50, 42, 90], background=[36, 50, scale, 90],
-                      cover=False, visible=visible, transparent=visible, hide_silence=True)
+                      cover=False, visible=visible, transparent=visible, hide_silence=True, rest_probe=True)
         item = report["outputs"][key] = {"recipe": recipe}
         out = export_scene(runner, run / key, recipe)
         item.update(verify_scene(out, reference, w, h, visible))
@@ -356,6 +368,7 @@ def main():
         inputs = {"binary": exe, "model": MODEL, "input": source}
         report["sha256"] = {key: digest(p) for key,p in inputs.items()}
         reference = audio(source)
+        hidden = hidden_indices(exe, source, run)
         for style, hide in [("mouthpark", False), ("cutout", False), ("cutout", True)]:
             for ext in ("mp4", "mov"):
                 out = run / (style + ("-hide" if hide else "") + "." + ext)
@@ -366,7 +379,7 @@ def main():
                 item = report["outputs"][out.name] = {"args": args}
                 require(not out.exists(), "occupied output path")
                 subprocess.run([exe, *args], cwd=ROOT, check=True)
-                item.update(verify(out, reference, hide))
+                item.update(verify(out, reference, hidden if hide else set()))
                 print(out.name, "OK")
         scenes(run, source, reference, report, inputs)
         additional_formats(run, reference, report, exe)
