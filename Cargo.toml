@@ -1,9 +1,9 @@
 [package]
 name = "cartoon-lipsync"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 license = "MIT"
-description = "Offline cartoon lip sync editor for Windows with frame-by-frame viseme editing"
+description = "Offline lip sync editor for Windows with editable visemes and layered cartoon eyes and mouths"
 
 [features]
 portable = []

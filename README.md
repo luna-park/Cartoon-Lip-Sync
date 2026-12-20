@@ -6,7 +6,7 @@
 
 <p align="center">
   Turn a voice recording into a talking character on Windows.<br>
-  <a href="https://github.com/luna-park/Cartoon-Lip-Sync/releases/tag/v0.6.0">Download v0.6.0 for Windows x64</a> · <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
+  <a href="https://github.com/luna-park/Cartoon-Lip-Sync/releases/tag/v0.7.0">Download v0.7.0 for Windows x64</a> · <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
 </p>
 
 <p align="center">
@@ -14,9 +14,9 @@
   <br><sub>A silent loop rendered from a hand-edited Cutout timeline.</sub>
 </p>
 
-Cartoon Lip Sync picks mouth shapes from audio and lets you adjust the timing frame by frame. Add a picture, move the mouth into place and preview the animation with sound. Processing runs locally. No account, transcript or language selection is required.
+Cartoon Lip Sync picks mouth shapes from audio and lets you adjust the timing frame by frame. Choose one of four mouth styles and add an optional pair of eyes and eyebrows. Place them independently on a photo or a solid background and preview the animation with sound. Processing runs locally. No account, transcript or language selection is required.
 
-Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releases/download/v0.6.0/CartoonLipSync-0.6.0-win64.zip), extract the whole folder, then run `CartoonLipSync.exe`. No installation or first-run download is required. The interface is in English. A [Russian guide](README.ru.md) is also available.
+Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releases/download/v0.7.0/CartoonLipSync-0.7.0-win64.zip), extract the whole folder, then run `CartoonLipSync.exe`. No installation or first-run download is required. The interface is in English. A [Russian guide](README.ru.md) is also available.
 
 ## Make your first clip
 
@@ -25,7 +25,15 @@ Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releas
 3. Choose Cutout (default), Toon, Comic or MouthPark. Older projects using Pop or Ink now open with Toon or Comic respectively. Open **Visemes** to edit the mouth shapes. Select a block and pick a replacement, or drag a boundary to adjust timing. Use the arrow keys to step through frames and **Ctrl+Z** to undo.
 4. Save the editable scene with **Ctrl+S**. Choose an output format and click the export button to render it.
 
-**Eyes (development build).** Click **+ Eyes** above the preview and open the expression menu to pick one of twelve pairs of eyes and eyebrows. Move, rotate and resize them as one layer, with or without a photo. Drag **Spacing** or click the percentage to enter a value from 65% to 160%. Lower values bring the eyes closer without resizing them. **Reset** restores the original placement and 100% spacing. The expression stays fixed throughout the clip. **Hide eyes** keeps the settings. Select **Show eyes** to restore them. A project with this layer requires a build that supports format 4. To save a copy for 0.6.0, remove the eyes with **×** first.
+## Eyes and eyebrows in 0.7.0
+
+Click **+ Eyes** above the preview and open the **Friendly** menu to pick one of 12 expressions. The eyes and eyebrows move, rotate and scale together. The expression stays fixed throughout the clip, even when the mouth disappears during pauses.
+
+![All twelve eye and eyebrow presets at the default spacing](docs/images/eyes.png)
+
+- Drag **Spacing** or click the percentage to enter a value from 65% to 160%. Try 75% for a closer cartoon look or start at 100% to match a photo. **Reset** restores the original placement and spacing.
+- **Hide eyes** keeps the layer settings. Select **Show eyes** to bring it back. To export the mouth alone, hide both the eyes and the background image.
+- Projects with an eye layer use `.cls` format 4, including when the layer is hidden. To make a copy for 0.6.0, remove the eyes with **×** and choose **Project → Save as…**.
 
 ![Cartoon Lip Sync editor with the kitten project open](docs/images/editor.png)
 
