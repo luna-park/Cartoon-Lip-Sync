@@ -13,6 +13,13 @@ pub struct Mouth {
     pub tip: f32,
     pub bite: f32,
     pub press: f32,
+    // Interpolated articulation cues for artwork with distinct tooth and tongue patterns.
+    pub ah: f32,
+    pub mid: f32,
+    pub soft: f32,
+    pub trill: f32,
+    pub grin: f32,
+    pub clench: f32,
 }
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
@@ -54,6 +61,12 @@ impl Mouth {
             tip,
             bite,
             press,
+            ah: f32::from(pose == Open),
+            mid: f32::from(pose == Medium),
+            soft: f32::from(pose == Uh),
+            trill: f32::from(pose == Rr),
+            grin: f32::from(pose == E),
+            clench: f32::from(pose == Clenched),
         }
     }
 
@@ -68,6 +81,12 @@ impl Mouth {
             tip: mix(self.tip, b.tip, t),
             bite: mix(self.bite, b.bite, t),
             press: mix(self.press, b.press, t),
+            ah: mix(self.ah, b.ah, t),
+            mid: mix(self.mid, b.mid, t),
+            soft: mix(self.soft, b.soft, t),
+            trill: mix(self.trill, b.trill, t),
+            grin: mix(self.grin, b.grin, t),
+            clench: mix(self.clench, b.clench, t),
         }
     }
 

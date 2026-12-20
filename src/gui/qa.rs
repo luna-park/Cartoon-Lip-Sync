@@ -344,6 +344,8 @@ fn english_controls_fit_the_minimum_window() {
             "Open audio",
             "Settings",
             "Mouth style",
+            "Procedural",
+            "Procedural",
             "Toon",
             "Comic",
             "MouthPark",
@@ -489,7 +491,7 @@ fn eyes_layer_gestures_visibility_and_history() {
 }
 
 #[test]
-fn procedural_toon_toggle_undo_and_switch_style() {
+fn procedural_toggle_undo_and_switch_style() {
     let ctx = Context::default();
     let mut app = Studio::default();
     click(&ctx, &mut app, 850., 188.);
@@ -503,6 +505,19 @@ fn procedural_toon_toggle_undo_and_switch_style() {
     assert!(app.settings.procedural);
     click(&ctx, &mut app, 902., 188.);
     assert_eq!(app.settings.style, Style::Comic);
+    for (x, style) in [
+        (902., Style::Comic),
+        (980., Style::MouthPark),
+        (1050., Style::Cutout),
+        (850., Style::Toon),
+    ] {
+        click(&ctx, &mut app, x, 188.);
+        assert!(app.settings.procedural);
+        assert_eq!(app.settings.style, style);
+        let ((rendered, _), _) = app.procedural_texture.as_ref().unwrap();
+        assert_eq!(*rendered, style);
+    }
+    click(&ctx, &mut app, 1018., 151.);
     assert!(!app.settings.procedural);
 }
 

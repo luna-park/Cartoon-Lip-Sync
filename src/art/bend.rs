@@ -215,19 +215,21 @@ mod tests {
                 }
             }
         }
-        for pose in POSES {
-            for bend in [-100, 100] {
-                let image = art::motion_preview(Mouth::landmark(pose), bend);
-                let w = image.width() as usize;
-                assert!(
-                    image
-                        .pixels()
-                        .iter()
-                        .enumerate()
-                        .all(|(i, p)| p.alpha() == 0
-                            || (i / w > 0 && i / w + 1 < image.height() as usize)),
-                    "{pose:?}"
-                );
+        for style in [Style::Toon, Style::Comic, Style::MouthPark, Style::Cutout] {
+            for pose in POSES {
+                for bend in [-100, 100] {
+                    let image = art::motion_preview(style, Mouth::landmark(pose), bend);
+                    let w = image.width() as usize;
+                    assert!(
+                        image
+                            .pixels()
+                            .iter()
+                            .enumerate()
+                            .all(|(i, p)| p.alpha() == 0
+                                || (i / w > 0 && i / w + 1 < image.height() as usize)),
+                        "{pose:?}"
+                    );
+                }
             }
         }
     }

@@ -364,14 +364,15 @@ impl Clip {
             );
         }
         ensure!(
-            !s.procedural || (s.style == Style::Toon && self.has_curves()),
-            "Procedural Toon requires mouth curves"
+            !s.procedural || self.has_curves(),
+            "Procedural animation requires mouth curves"
         );
         let render = |i: usize, pose: Option<Pose>| {
             if s.procedural
                 && let Some(p) = pose
             {
                 art::procedural_on(
+                    s.style,
                     self.motion(i, s.fps, p, edits),
                     base.clone(),
                     s.placement,
@@ -574,18 +575,16 @@ pub fn generate(args: &[PathBuf]) -> Result<()> {
         ..Default::default()
     };
     let mut filter = false;
+    let mut style = None;
     for opt in options {
         let flag = opt.to_str().context("invalid option")?;
         match flag {
             "--png-sequence" => {}
-            "--toon" | "--pop" => s.style = Style::Toon,
-            "--comic" | "--ink" => s.style = Style::Comic,
-            "--mouthpark" => s.style = Style::MouthPark,
-            "--cutout" => s.style = Style::Cutout,
-            "--procedural" => {
-                s.style = Style::Toon;
-                s.procedural = true;
-            }
+            "--toon" | "--pop" => style = Some(Style::Toon),
+            "--comic" | "--ink" => style = Some(Style::Comic),
+            "--mouthpark" => style = Some(Style::MouthPark),
+            "--cutout" => style = Some(Style::Cutout),
+            "--procedural" => s.procedural = true,
             "--filter" => filter = true,
             "--vad" => s.detect_speech = true,
             "--enhance" => s.enhanced = true,
@@ -629,14 +628,12 @@ pub fn generate(args: &[PathBuf]) -> Result<()> {
             _ => bail!("unknown option {flag}\n{}", crate::USAGE),
         }
     }
-    ensure!(
-        !s.procedural
-            || !options.iter().any(|o| matches!(
-                o.to_str(),
-                Some("--comic" | "--ink" | "--cutout" | "--mouthpark")
-            )),
-        "--procedural is only available for Toon"
-    );
+    // Keep --procedural alone compatible with the original Toon experiment.
+    s.style = style.unwrap_or(if s.procedural {
+        Style::Toon
+    } else {
+        Style::default()
+    });
     let clip = Clip::load(audio.clone(), filter)?;
     if s.detect_speech {
         clip.prepare_vad()?;
@@ -921,18 +918,22 @@ mod tests {
         p.edits.assign(7..8, 10, 48000, Some(None));
         let tmp = tempfile::tempdir()?;
         let path = tmp.path().join("test.cls");
-        p.save(&path)?;
-        let q = Project::open(&path)?;
-        assert_eq!(q.settings, p.settings);
-        let restored = q.clip.as_ref().unwrap();
-        assert_eq!(restored.curves.get(), p.clip.as_ref().unwrap().curves.get());
-        let seq = tmp.path().join("frames");
-        restored.export(&seq, q.settings, None, &q.edits)?;
-        let frame = |n| fs::read(seq.join(format!("frame-{n:06}.png"))).unwrap();
-        assert_ne!(frame(2), frame(3));
-        assert_eq!(frame(6), frame(7));
-        assert_eq!(frame(1), frame(8));
-        assert_ne!(frame(1), frame(6));
+        for style in [Style::Toon, Style::Comic, Style::Cutout, Style::MouthPark] {
+            p.settings.style = style;
+            p.settings.bend = -30;
+            p.save(&path)?;
+            let q = Project::open(&path)?;
+            assert_eq!(q.settings, p.settings);
+            let restored = q.clip.as_ref().unwrap();
+            assert_eq!(restored.curves.get(), p.clip.as_ref().unwrap().curves.get());
+            let seq = tmp.path().join(format!("{style:?}"));
+            restored.export(&seq, q.settings, None, &q.edits)?;
+            let frame = |n| fs::read(seq.join(format!("frame-{n:06}.png"))).unwrap();
+            assert_ne!(frame(2), frame(3));
+            assert_eq!(frame(6), frame(7));
+            assert_eq!(frame(1), frame(8));
+            assert_ne!(frame(1), frame(6));
+        }
         p.settings.procedural = false;
         p.save(&path)?;
         let mut old = Project::open(&path)?;

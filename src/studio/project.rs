@@ -183,12 +183,10 @@ impl Manifest {
         );
         let s = self.settings;
         ensure!(
-            (!s.procedural || s.style == crate::art::Style::Toon)
-                && self
-                    .audio
-                    .as_ref()
-                    .is_none_or(|a| a.mouth_curves.is_some() == s.procedural),
-            "Procedural Toon requires a matching curve track"
+            self.audio
+                .as_ref()
+                .is_none_or(|a| a.mouth_curves.is_some() == s.procedural),
+            "Procedural animation requires a matching curve track"
         );
         ensure!(
             (1..=60).contains(&s.fps)

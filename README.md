@@ -6,7 +6,7 @@
 
 <p align="center">
   Turn a voice recording into a talking character on Windows.<br>
-  <a href="https://github.com/luna-park/Cartoon-Lip-Sync/releases/tag/v0.8.0">Download v0.8.0 for Windows x64</a> · <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
+  <a href="https://github.com/luna-park/Cartoon-Lip-Sync/releases/tag/v0.9.0">Download v0.9.0 for Windows x64</a> · <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 
 Cartoon Lip Sync picks mouth shapes from audio and lets you adjust the timing frame by frame. Choose one of four mouth styles and add an optional pair of eyes and eyebrows. Place them independently on a photo or a solid background and preview the animation with sound. Processing runs locally. No account, transcript or language selection is required.
 
-Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releases/download/v0.8.0/CartoonLipSync-0.8.0-win64.zip), extract the whole folder, then run `CartoonLipSync.exe`. No installation or first-run download is required. The interface is in English. A [Russian guide](README.ru.md) is also available.
+Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releases/download/v0.9.0/CartoonLipSync-0.9.0-win64.zip), extract the whole folder, then run `CartoonLipSync.exe`. No installation or first-run download is required. The interface is in English. A [Russian guide](README.ru.md) is also available.
 
 ## Make your first clip
 
@@ -25,21 +25,25 @@ Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releas
 3. Choose Cutout (default), Toon, Comic or MouthPark. Older projects using Pop or Ink now open with Toon or Comic respectively. Open **Visemes** to edit the mouth shapes. Select a block and pick a replacement, or drag a boundary to adjust timing. Use the arrow keys to step through frames and **Ctrl+Z** to undo.
 4. Save the editable scene with **Ctrl+S**. Choose an output format and click the export button to render it.
 
-## Viseme editing in 0.8.0
+## Viseme editing
 
 In **Visemes**, drag a boundary across as many neighboring blocks as needed. Drag back before releasing to restore the part you no longer cover. For backing vocals or a phone tone, select the interval and press **Delete**. With no selection, Delete clears the block at the playhead. The gap follows **Hide mouth during pauses** and switches between Hidden and Rest without shifting the audio. **Hide** always hides the mouth. **Revert** restores automatic timing.
 
-Save your project in 0.8.0 to keep gaps linked to the pause setting. If you resave it in 0.7.0, each gap becomes a fixed Hidden or Rest pose.
+Save your project in 0.8.0 or later to keep gaps linked to the pause setting. If you resave it in 0.7.0, each gap becomes a fixed Hidden or Rest pose.
 
-## Mouth bend (development build)
+## Mouth bend
 
-Select **Mouth** and drag **Bend** next to **Angle**, or type a value from -100% to +100%. Negative values lift the middle of the mouth for a frown. Positive values lower it for a smile. Set it to 0% to restore the original drawing without changing placement. The effect follows the layer rotation and works with all four styles and procedural Toon.
+Select **Mouth** and drag **Bend** next to **Angle**, or type a value from -100% to +100%. Negative values lift the middle of the mouth for a frown. Positive values lower it for a smile. Set it to 0% to restore the original drawing without changing placement. The effect follows the layer rotation and works with all four styles in both modes.
 
-## Experimental procedural Toon
+## Procedural animation in 0.9.0
 
-In a development build, select **Toon** and enable **Procedural** above the style buttons. Try the same clip at 60 fps with the switch on and off. This mode draws the jaw, teeth and tongue from continuous audio curves and viseme cues. Manual poses stay fixed. For an uninterrupted view of closures, turn off **Hide mouth during pauses**.
+Choose **Toon**, **Comic**, **MouthPark** or **Cutout** and enable **Procedural**. You can switch styles without losing the setting. Turn it off to return to the original drawings. New projects start with it off.
 
-The [CLI](docs/cli.md#процедурный-toon-и-экспорт-кривых) can also export the unedited 50 Hz curves to JSON for another application. These experimental options are not in the published 0.8.0 ZIP.
+Try a speech clip at 60 fps. The procedural renderer uses continuous jaw and lip curves together with viseme cues. Manual poses stay fixed. For a neutral horizontal Rest, set **Bend** to 0% and turn off **Hide mouth during pauses**.
+
+The [CLI](docs/cli.md#процедурная-анимация-и-экспорт-кривых) can also export the unedited 50 Hz curves to JSON for another application. Keep a separate copy before editing in 0.8.0. Saving there discards the curves and bend setting.
+
+![Classic and procedural frames in all four styles](docs/images/procedural.png)
 
 ## Eyes and eyebrows
 

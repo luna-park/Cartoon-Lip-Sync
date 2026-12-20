@@ -131,7 +131,7 @@ Generate options (PROJECT.cls uses saved settings, only --png-sequence is allowe
   --png-sequence  Write numbered transparent PNGs to a new directory
   --cutout | --toon | --comic | --mouthpark   Mouth style (default: Cutout)
   --pop, --ink    Legacy aliases for --toon and --comic
-  --procedural    Animate Toon from continuous mouth curves (experimental)
+  --procedural    Continuous curves for the selected style (alone: Toon)
   --filter        High-pass at 120 Hz for analysis only
   --vad           Detect pauses with Silero VAD (requires the optional model)
   --enhance       Add short lip closures

@@ -113,9 +113,9 @@ pub fn draw_on(
 
 // The preview needs a fresh raster per shape. Crop the empty margins and keep
 // premultiplied alpha to avoid processing a full 960 x 540 texture each time.
-pub const MOTION_SIZE: [usize; 2] = [512, 360];
-pub const MOTION_ANCHOR_Y: f32 = 88.;
-pub fn motion_preview(mouth: crate::motion::Mouth, bend: i8) -> Pixmap {
+pub const MOTION_SIZE: [usize; 2] = [544, 584];
+pub const MOTION_ANCHOR_Y: f32 = 270.;
+pub fn motion_preview(style: Style, mouth: crate::motion::Mouth, bend: i8) -> Pixmap {
     let [w, h] = MOTION_SIZE.map(|n| n as u32);
     let mut art = Art {
         bend: bend::Bend::new(bend),
@@ -123,11 +123,12 @@ pub fn motion_preview(mouth: crate::motion::Mouth, bend: i8) -> Pixmap {
         mask: Mask::new(w, h).unwrap(),
         transform: Transform::from_row(2., 0., 0., 2., w as f32 / 2., MOTION_ANCHOR_Y),
     };
-    procedural::TOON.draw(&mut art, mouth);
+    procedural::draw(&mut art, style, mouth);
     art.pix
 }
 
 pub fn procedural_on(
+    style: Style,
     mouth: crate::motion::Mouth,
     pix: Pixmap,
     placement: Placement,
@@ -135,7 +136,7 @@ pub fn procedural_on(
     bend: i8,
 ) -> Vec<u8> {
     composite(pix, placement, transparent, bend, |art| {
-        procedural::TOON.draw(art, mouth)
+        procedural::draw(art, style, mouth)
     })
 }
 

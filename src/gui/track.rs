@@ -19,7 +19,7 @@ pub(super) struct Track {
     selected: Option<Range<usize>>,
     anchor: Option<usize>,
     drag: Option<Drag>,
-    icons: std::collections::HashMap<(Pose, Style), egui::TextureHandle>,
+    icons: std::collections::HashMap<(Pose, Style, bool), egui::TextureHandle>,
 }
 enum Tool {
     Pose(Pose),
@@ -59,21 +59,44 @@ impl Track {
         self.span = (old * factor).clamp(total.min(5.), total);
         self.start = (self.start + ratio * (old - self.span)).clamp(0., total - self.span);
     }
-    fn icon(&mut self, ctx: &egui::Context, style: Style, pose: Pose) -> egui::TextureId {
+    fn icon(
+        &mut self,
+        ctx: &egui::Context,
+        style: Style,
+        pose: Pose,
+        procedural: bool,
+    ) -> egui::TextureId {
         self.icons
-            .entry((pose, style))
+            .entry((pose, style, procedural))
             .or_insert_with(|| {
-                let rgba = art::draw_placed(
-                    pose,
-                    style,
-                    144,
-                    82,
-                    None,
-                    Placement {
-                        scale: 145.,
+                let rgba = if procedural {
+                    let top = matches!(style, Style::Toon | Style::Comic);
+                    let place = Placement {
+                        y: if top { 30. } else { 50. },
+                        scale: if top { 135. } else { 145. },
                         ..Default::default()
-                    },
-                );
+                    };
+                    art::procedural_on(
+                        style,
+                        crate::motion::Mouth::landmark(pose),
+                        art::canvas(144, 82, None),
+                        place,
+                        true,
+                        0,
+                    )
+                } else {
+                    art::draw_placed(
+                        pose,
+                        style,
+                        144,
+                        82,
+                        None,
+                        Placement {
+                            scale: 145.,
+                            ..Default::default()
+                        },
+                    )
+                };
                 ctx.load_texture(
                     format!("tile-{pose:?}-{style:?}"),
                     egui::ColorImage::from_rgba_unmultiplied([144, 82], &rgba),
@@ -276,7 +299,9 @@ impl Studio {
             p.rect_filled(r, 4, if pose.is_some() { TILE } else { BUTTON });
             if r.width() > 10. {
                 if let Some(pose) = pose {
-                    let id = self.track.icon(ui.ctx(), style, pose);
+                    let id = self
+                        .track
+                        .icon(ui.ctx(), style, pose, self.settings.procedural);
                     draw_icon(&p, id, r.shrink(2.));
                 } else if r.width() > 46. {
                     p.text(
@@ -337,7 +362,9 @@ impl Studio {
                 TILE
             };
             ui.painter().rect_filled(slot, 5, color);
-            let id = self.track.icon(ui.ctx(), style, pose);
+            let id = self
+                .track
+                .icon(ui.ctx(), style, pose, self.settings.procedural);
             draw_icon(
                 ui.painter(),
                 id,

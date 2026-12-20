@@ -110,7 +110,7 @@ struct Studio {
     automatic: Vec<Option<Pose>>,
     timeline: Vec<Option<Pose>>,
     texture_bend: i8,
-    procedural_texture: Option<(crate::motion::Mouth, egui::TextureHandle)>,
+    procedural_texture: Option<((Style, crate::motion::Mouth), egui::TextureHandle)>,
     textures: std::collections::HashMap<(Pose, Style), egui::TextureHandle>,
 }
 impl Studio {
@@ -225,7 +225,7 @@ impl Studio {
                     let before = self.snapshot();
                     self.settings.procedural = true;
                     self.history.record(before, &self.snapshot());
-                    self.status = "Procedural Toon enabled".into();
+                    self.status = "Procedural animation enabled".into();
                 }
                 Ok(Done::VadReady) => {
                     let before = self.snapshot();
@@ -326,13 +326,10 @@ impl Studio {
                 true,
             ) {
                 self.settings.style = style;
-                if style != Style::Toon {
-                    self.settings.procedural = false;
-                }
             }
         }
 
-        if self.settings.style == Style::Toon {
+        {
             let mut enabled = self.settings.procedural;
             let toggle = egui::Checkbox::new(&mut enabled, "Procedural");
             let response = ui
@@ -596,22 +593,23 @@ impl Studio {
             let pixels = || {
                 egui::ColorImage::from_rgba_premultiplied(
                     art::MOTION_SIZE,
-                    art::motion_preview(mouth, s.bend).data(),
+                    art::motion_preview(s.style, mouth, s.bend).data(),
                 )
             };
+            let key = (s.style, mouth);
             let (cached, tex) = self.procedural_texture.get_or_insert_with(|| {
                 (
-                    mouth,
+                    key,
                     ui.ctx().load_texture(
-                        "procedural-toon",
+                        "procedural-mouth",
                         pixels(),
                         egui::TextureOptions::LINEAR,
                     ),
                 )
             });
-            if *cached != mouth {
+            if *cached != key {
                 tex.set(pixels(), egui::TextureOptions::LINEAR);
-                *cached = mouth;
+                *cached = key;
             }
             tex
         } else {
