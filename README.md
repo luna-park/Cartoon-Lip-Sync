@@ -31,6 +31,10 @@ In **Visemes**, drag a boundary across as many neighboring blocks as needed. Dra
 
 Save your project in 0.8.0 to keep gaps linked to the pause setting. If you resave it in 0.7.0, each gap becomes a fixed Hidden or Rest pose.
 
+## Mouth bend (development build)
+
+Select **Mouth** and drag **Bend** next to **Angle**, or type a value from -100% to +100%. Negative values lift the middle of the mouth for a frown. Positive values lower it for a smile. Set it to 0% to restore the original drawing without changing placement. The effect follows the layer rotation and works with all four styles and procedural Toon.
+
 ## Experimental procedural Toon
 
 In a development build, select **Toon** and enable **Procedural** above the style buttons. Try the same clip at 60 fps with the switch on and off. This mode draws the jaw, teeth and tongue from continuous audio curves and viseme cues. Manual poses stay fixed. For an uninterrupted view of closures, turn off **Hide mouth during pauses**.

@@ -45,11 +45,9 @@ impl Design {
                 w,
                 y - 0.8,
             );
-            a.line(
-                &path.finish().unwrap(),
-                self.outline + 3. * m.press,
-                self.ink,
-            );
+            let original = path.finish().unwrap();
+            let edge = a.bend.path(&original);
+            a.line(&edge, self.outline + 3. * m.press, self.ink);
             return;
         }
 
@@ -65,7 +63,8 @@ impl Design {
         path.cubic_to(-w * 0.56, shoulder, -side, y + 0.60 * (h - y), -w, y);
         path.cubic_to(-w, y - tangent, -w * 0.57, 0., 0., 0.);
         path.close();
-        let edge = path.finish().unwrap();
+        let original = path.finish().unwrap();
+        let edge = a.bend.path(&original);
         a.pix.fill_path(
             &edge,
             &paint(self.ink),
@@ -132,12 +131,13 @@ impl Design {
 fn preview_crop_matches_export_geometry_for_all_landmarks() {
     for pose in crate::studio::project::POSES {
         let mouth = Mouth::landmark(pose);
-        let preview = super::motion_preview(mouth);
+        let preview = super::motion_preview(mouth, 0);
         let export = super::procedural_on(
             mouth,
             super::canvas(960, 540, None),
             Default::default(),
             false,
+            0,
         );
         let x = (960 - preview.width() as usize) / 2;
         let y = 270 - super::MOTION_ANCHOR_Y as usize;

@@ -16,7 +16,7 @@ const POSES: [Pose; 15] = {
 };
 
 fn render(pix: Pixmap, pose: Pose, set: Style, placement: Placement) -> Vec<u8> {
-    draw_on(Some(pose), set, pix, placement, true)
+    draw_on(Some(pose), set, pix, placement, true, 0)
 }
 
 #[test]
@@ -89,6 +89,7 @@ fn preview() -> anyhow::Result<()> {
                 canvas(640, 360, None),
                 Placement::default(),
                 true,
+                0,
             ),
         )?;
     }

@@ -338,6 +338,7 @@ fn english_controls_fit_the_minimum_window() {
         &mut app,
         &[
             "Untitled",
+            "Bend",
             "Project ⏷",
             "Save",
             "Open audio",
@@ -548,5 +549,35 @@ fn switch_legacy_toon_to_procedural() -> Result<()> {
     click(&ctx, &mut app, 1018., 151.);
     click(&ctx, &mut app, 1018., 151.);
     assert!(app.job.is_none() && app.settings.procedural);
+    Ok(())
+}
+
+#[test]
+fn mouth_bend_follows_history_and_project_without_moving_the_eyes() -> Result<()> {
+    let ctx = Context::default();
+    let mut app = Studio::default();
+    app.settings.eyes = Some(Default::default());
+    let original = app.settings;
+    drag(&ctx, &mut app, pos2(640., 146.), pos2(520., 146.));
+    assert_eq!(app.settings.bend, -60);
+    assert_eq!(app.settings.eyes, original.eyes);
+    assert_eq!(app.settings.placement, original.placement);
+    assert_eq!(app.texture_bend, -60);
+    click(&ctx, &mut app, 76., 722.);
+    assert_eq!(app.settings, original);
+    click(&ctx, &mut app, 188., 722.);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("bend.cls");
+    app.snapshot().save(&path)?;
+    assert_eq!(Project::open(&path)?.settings.bend, -60);
+    click(&ctx, &mut app, 236., 99.);
+    click(&ctx, &mut app, 740., 146.);
+    assert_eq!(app.settings.bend, -60);
+    click(&ctx, &mut app, 100., 99.);
+    click(&ctx, &mut app, 740., 146.);
+    assert_eq!(app.settings.bend, 0);
+    app.settings.bend = 101;
+    assert!(app.snapshot().save(&path).is_err());
+    assert_eq!(Project::open(&path)?.settings.bend, -60);
     Ok(())
 }

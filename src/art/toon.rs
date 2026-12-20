@@ -281,7 +281,8 @@ fn tongue(art: &mut Art, x: i16, y: i16, w: i16, tilt: i16) {
 pub(super) fn draw(art: &mut Art, pose: Pose, set: Expression) {
     use Pose::*;
     let comic = set == Expression::Comic;
-    let edge = silhouette(pose, comic);
+    let original = silhouette(pose, comic);
+    let edge = art.bend.path(&original);
     if matches!(pose, Rest | Closed) {
         art.line(&edge, if pose == Rest { 5. } else { 8. }, CHARCOAL);
         return;

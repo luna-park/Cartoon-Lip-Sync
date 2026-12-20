@@ -3,6 +3,7 @@ use tiny_skia::{
     FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
 };
 
+pub(crate) mod bend;
 mod procedural;
 mod toon;
 
@@ -26,6 +27,7 @@ fn paint([r, g, b]: [u8; 3]) -> Paint<'static> {
 
 struct Art {
     pix: Pixmap,
+    bend: bend::Bend,
     transform: Transform,
     mask: Mask,
 }
@@ -46,7 +48,7 @@ impl Art {
     }
     fn inside(&mut self, path: &Path, color: [u8; 3]) {
         self.pix.fill_path(
-            path,
+            &self.bend.path(path),
             &paint(color),
             FillRule::Winding,
             self.transform,
@@ -56,6 +58,7 @@ impl Art {
 }
 
 // Design in a fixed 480 x 270 field. All poses share a lip centre.
+#[cfg(test)]
 pub fn draw(pose: Pose, style: Style, w: u32, h: u32, bg: Option<[u8; 3]>) -> Vec<u8> {
     draw_placed(pose, style, w, h, bg, Placement::default())
 }
@@ -68,7 +71,14 @@ pub fn draw_placed(
     bg: Option<[u8; 3]>,
     placement: Placement,
 ) -> Vec<u8> {
-    draw_on(Some(pose), style, canvas(w, h, bg), placement, bg.is_none())
+    draw_on(
+        Some(pose),
+        style,
+        canvas(w, h, bg),
+        placement,
+        bg.is_none(),
+        0,
+    )
 }
 
 pub fn canvas(w: u32, h: u32, bg: Option<[u8; 3]>) -> Pixmap {
@@ -85,15 +95,16 @@ pub fn draw_on(
     pix: Pixmap,
     placement: Placement,
     transparent: bool,
+    bend: i8,
 ) -> Vec<u8> {
     let Some(pose) = pose else {
         return straight_pixels(pix, transparent);
     };
-    composite(pix, placement, transparent, |art| {
+    composite(pix, placement, transparent, bend, |art| {
         let transform = art.transform;
         match style {
-            Style::MouthPark => crate::mouthpark::paint(&mut art.pix, pose, transform),
-            Style::Cutout => crate::cutout::paint(&mut art.pix, pose, transform),
+            Style::MouthPark => crate::mouthpark::paint(&mut art.pix, pose, transform, bend),
+            Style::Cutout => crate::cutout::paint(&mut art.pix, pose, transform, bend),
             Style::Toon => toon::draw(art, pose, toon::Expression::Toon),
             Style::Comic => toon::draw(art, pose, toon::Expression::Comic),
         }
@@ -102,11 +113,12 @@ pub fn draw_on(
 
 // The preview needs a fresh raster per shape. Crop the empty margins and keep
 // premultiplied alpha to avoid processing a full 960 x 540 texture each time.
-pub const MOTION_SIZE: [usize; 2] = [512, 280];
-pub const MOTION_ANCHOR_Y: f32 = 32.;
-pub fn motion_preview(mouth: crate::motion::Mouth) -> Pixmap {
+pub const MOTION_SIZE: [usize; 2] = [512, 360];
+pub const MOTION_ANCHOR_Y: f32 = 88.;
+pub fn motion_preview(mouth: crate::motion::Mouth, bend: i8) -> Pixmap {
     let [w, h] = MOTION_SIZE.map(|n| n as u32);
     let mut art = Art {
+        bend: bend::Bend::new(bend),
         pix: canvas(w, h, None),
         mask: Mask::new(w, h).unwrap(),
         transform: Transform::from_row(2., 0., 0., 2., w as f32 / 2., MOTION_ANCHOR_Y),
@@ -120,8 +132,9 @@ pub fn procedural_on(
     pix: Pixmap,
     placement: Placement,
     transparent: bool,
+    bend: i8,
 ) -> Vec<u8> {
-    composite(pix, placement, transparent, |art| {
+    composite(pix, placement, transparent, bend, |art| {
         procedural::TOON.draw(art, mouth)
     })
 }
@@ -130,11 +143,13 @@ fn composite(
     pix: Pixmap,
     placement: Placement,
     transparent: bool,
+    bend: i8,
     draw: impl FnOnce(&mut Art),
 ) -> Vec<u8> {
     let (w, h) = (pix.width(), pix.height());
     let transform = placement.transform(w as f32, h as f32);
     let mut art = Art {
+        bend: bend::Bend::new(bend),
         pix,
         mask: Mask::new(w, h).unwrap(),
         transform,

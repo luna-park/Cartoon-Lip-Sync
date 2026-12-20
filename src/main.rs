@@ -136,6 +136,7 @@ Generate options (PROJECT.cls uses saved settings, only --png-sequence is allowe
   --vad           Detect pauses with Silero VAD (requires the optional model)
   --enhance       Add short lip closures
   --hide-silence  Hide automatic Rest and MBP poses, including the first frame
+  --bend=0        Mouth center bend (-100 up to +100 down)
   --fps=24        Frames per second (1..60)
   --size=1280x720 Even width and height (64..1920)
   --color=00FF00  RGB background for MP4 (MOV, WebM and PNG use transparency)

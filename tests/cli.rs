@@ -45,6 +45,7 @@ fn help_and_invalid_commands_share_usage() {
         "--ink",
         "--mouthpark",
         "--cutout",
+        "--bend",
         "--fps",
         "--size",
         "--color",

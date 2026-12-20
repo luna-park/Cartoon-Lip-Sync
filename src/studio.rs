@@ -29,6 +29,8 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eyes: Option<crate::eyes::Eyes>,
     pub placement: Placement,
+    #[serde(default, skip_serializing_if = "zero_bend")]
+    pub bend: i8,
     pub width: u32,
     pub height: u32,
     pub fps: usize,
@@ -40,6 +42,9 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub detect_speech: bool,
 }
+fn zero_bend(value: &i8) -> bool {
+    *value == 0
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -47,6 +52,7 @@ impl Default for Settings {
             procedural: false,
             eyes: None,
             placement: Placement::default(),
+            bend: 0,
             width: 1280,
             height: 720,
             fps: 24,
@@ -370,9 +376,17 @@ impl Clip {
                     base.clone(),
                     s.placement,
                     s.format.alpha(),
+                    s.bend,
                 )
             } else {
-                art::draw_on(pose, s.style, base.clone(), s.placement, s.format.alpha())
+                art::draw_on(
+                    pose,
+                    s.style,
+                    base.clone(),
+                    s.placement,
+                    s.format.alpha(),
+                    s.bend,
+                )
             }
         };
         if s.format == Format::Png {
@@ -576,6 +590,15 @@ pub fn generate(args: &[PathBuf]) -> Result<()> {
             "--vad" => s.detect_speech = true,
             "--enhance" => s.enhanced = true,
             "--hide-silence" => s.hide_silence = true,
+            _ if flag.starts_with("--bend=") => {
+                s.bend = flag[7..]
+                    .parse()
+                    .context("bend must be an integer from -100 to 100")?;
+                ensure!(
+                    (-100..=100).contains(&s.bend),
+                    "bend must be between -100 and 100"
+                );
+            }
             _ if flag.starts_with("--fps=") => {
                 s.fps = flag[6..].parse()?;
                 ensure!((1..=60).contains(&s.fps), "fps 1..60");
@@ -926,7 +949,13 @@ mod tests {
 
     #[test]
     fn invalid_settings_rejected_before_decode() {
-        for arg in ["--fps=0", "--size=13x20", "--color=FF11GG"] {
+        for arg in [
+            "--bend=-101",
+            "--bend=101",
+            "--fps=0",
+            "--size=13x20",
+            "--color=FF11GG",
+        ] {
             let args = ["no.wav", "test.mp4", arg].map(PathBuf::from);
             assert!(
                 !generate(&args)

@@ -109,6 +109,7 @@ struct Studio {
     peaks: Vec<f32>,
     automatic: Vec<Option<Pose>>,
     timeline: Vec<Option<Pose>>,
+    texture_bend: i8,
     procedural_texture: Option<(crate::motion::Mouth, egui::TextureHandle)>,
     textures: std::collections::HashMap<(Pose, Style), egui::TextureHandle>,
 }
@@ -580,6 +581,12 @@ impl Studio {
             self.editor.overlay(ui, r, &selection);
             return;
         };
+        // Keep only the current curvature, even during long slider drags.
+        if self.texture_bend != s.bend {
+            self.textures.clear();
+            self.procedural_texture = None;
+            self.texture_bend = s.bend;
+        }
         let texture = if s.procedural {
             let mouth = if let Some(clip) = &self.clip {
                 clip.motion(frame, s.fps, pose, &self.edits)
@@ -589,7 +596,7 @@ impl Studio {
             let pixels = || {
                 egui::ColorImage::from_rgba_premultiplied(
                     art::MOTION_SIZE,
-                    art::motion_preview(mouth).data(),
+                    art::motion_preview(mouth, s.bend).data(),
                 )
             };
             let (cached, tex) = self.procedural_texture.get_or_insert_with(|| {
@@ -610,12 +617,19 @@ impl Studio {
         } else {
             self.textures.entry((pose, s.style)).or_insert_with(|| {
                 let image = if s.style == Style::MouthPark {
-                    let sprite = crate::mouthpark::sprite(pose);
+                    let sprite = crate::mouthpark::sprite(pose, s.bend);
                     egui::ColorImage::from_rgba_premultiplied([200, 200], sprite.data())
                 } else {
                     egui::ColorImage::from_rgba_unmultiplied(
-                        [960, 540],
-                        &art::draw(pose, s.style, 960, 540, None),
+                        [960, 640],
+                        &art::draw_on(
+                            Some(pose),
+                            s.style,
+                            art::canvas(960, 640, None),
+                            Default::default(),
+                            true,
+                            s.bend,
+                        ),
                     )
                 };
                 ui.ctx()
@@ -631,7 +645,7 @@ impl Studio {
         } else if s.style == Style::MouthPark {
             (egui::Vec2::splat(crate::mouthpark::FIELD), geometry.center)
         } else {
-            (vec2(480., 270.), geometry.center)
+            (vec2(480., 320.), geometry.center)
         };
         let mut mesh = egui::Mesh::with_texture(texture.id());
         mesh.add_rect_with_uv(
@@ -774,9 +788,21 @@ impl eframe::App for Studio {
         if self.layer == Layer::Eyes
             && let Some(eyes) = &mut self.settings.eyes
         {
-            handles::toolbar(ui, bar, &mut eyes.placement, Some(&mut eyes.spacing));
+            handles::toolbar(
+                ui,
+                bar,
+                &mut eyes.placement,
+                handles::Detail::Spacing(&mut eyes.spacing),
+            );
+        } else if self.layer == Layer::Mouth {
+            handles::toolbar(
+                ui,
+                bar,
+                &mut self.settings.placement,
+                handles::Detail::Bend(&mut self.settings.bend),
+            );
         } else {
-            handles::toolbar(ui, bar, self.active_placement(), None);
+            handles::toolbar(ui, bar, self.active_placement(), handles::Detail::None);
         }
         let extra = if self.track.open && !self.timeline.is_empty() {
             track::EXTRA

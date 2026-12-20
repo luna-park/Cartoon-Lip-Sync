@@ -9,6 +9,7 @@ const RED: [u8; 3] = [244, 26, 38];
 struct Canvas<'a> {
     pix: &'a mut Pixmap,
     transform: Transform,
+    bend: crate::art::bend::Bend,
 }
 impl Canvas<'_> {
     fn fill(&mut self, mut path: PathBuilder, [r, g, b]: [u8; 3]) {
@@ -16,7 +17,7 @@ impl Canvas<'_> {
         let mut brush = Paint::default();
         brush.set_color_rgba8(r, g, b, 255);
         self.pix.fill_path(
-            &path.finish().unwrap(),
+            &self.bend.path(&path.finish().unwrap()),
             &brush,
             FillRule::Winding,
             self.transform,
@@ -47,7 +48,7 @@ impl Canvas<'_> {
         let mut brush = Paint::default();
         brush.set_color_rgba8(INK[0], INK[1], INK[2], 255);
         self.pix.stroke_path(
-            &p.finish().unwrap(),
+            &self.bend.path(&p.finish().unwrap()),
             &brush,
             &Stroke {
                 width: if rest { 4.5 } else { 6. },
@@ -61,10 +62,11 @@ impl Canvas<'_> {
 }
 
 // Coordinates are anchored at the lip centre, in a 160-unit high field.
-pub fn paint(target: &mut Pixmap, pose: Pose, transform: Transform) {
+pub fn paint(target: &mut Pixmap, pose: Pose, transform: Transform, bend: i8) {
     let transform = transform.pre_scale(1.65, 1.65);
     let mut c = Canvas {
         pix: target,
+        bend: crate::art::bend::Bend::new(bend),
         transform,
     };
     let mut p = PathBuilder::new();

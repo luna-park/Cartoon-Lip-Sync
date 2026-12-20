@@ -209,25 +209,30 @@ impl Editor {
     }
 }
 
-pub(super) fn toolbar(ui: &mut Ui, area: Rect, p: &mut Placement, mut spacing: Option<&mut u8>) {
+pub(super) enum Detail<'a> {
+    Bend(&'a mut i8),
+    Spacing(&'a mut u8),
+    None,
+}
+pub(super) fn toolbar(ui: &mut Ui, area: Rect, p: &mut Placement, mut detail: Detail<'_>) {
     ui.painter().rect_filled(area, 10, PANEL);
     let y = area.center().y;
-    let eyes = spacing.is_some();
-    let compact = eyes && area.width() < 665.;
+    let extra = !matches!(detail, Detail::None);
+    let compact = extra && area.width() < 665.;
     let (field, reset_width) = if compact { (55., 55.) } else { (68., 74.) };
     let label_widths = if compact {
         [14., 14., 39., 41.]
     } else {
         [18., 18., 59., 40.]
     };
-    let spacing_width = if eyes { 57. + field } else { 0. };
+    let detail_width = if extra { 57. + field } else { 0. };
     let free = area.width()
         - 20.
         - reset_width
         - label_widths.iter().sum::<f32>()
         - 4. * field
-        - spacing_width;
-    let gap = free / if eyes { 5. } else { 4. };
+        - detail_width;
+    let gap = free / if extra { 5. } else { 4. };
     let mut x = area.left() + 10.;
     for (name, width, number, range, suffix, hint) in [
         (
@@ -278,20 +283,24 @@ pub(super) fn toolbar(ui: &mut Ui, area: Rect, p: &mut Placement, mut spacing: O
         .on_hover_text(hint);
         x += field + gap;
     }
-    if let Some(value) = spacing.as_deref_mut() {
-        label(ui, x, y, 14., MUTED, "Spacing");
+    if let Some((name, widget, hint)) = match &mut detail {
+        Detail::Spacing(value) => Some((
+            "Spacing",
+            egui::DragValue::new(*value).range(crate::eyes::MIN_SPACING..=crate::eyes::MAX_SPACING),
+            "Drag to move the eyes closer together or farther apart. 100% is the original spacing.",
+        )),
+        Detail::Bend(value) => Some((
+            "Bend",
+            egui::DragValue::new(*value).range(-100..=100),
+            "Negative lifts the middle of the mouth. Positive lowers it. Set 0 for the original shape.",
+        )),
+        Detail::None => None,
+    } {
+        label(ui, x, y, 14., MUTED, name);
         let slot = rect(x + 57., y - 14., field, 28.);
         ui.painter().rect_filled(slot, 6, BUTTON);
-        ui.place(
-            slot,
-            egui::DragValue::new(value)
-                .range(crate::eyes::MIN_SPACING..=crate::eyes::MAX_SPACING)
-                .speed(0.5)
-                .suffix("%"),
-        )
-        .on_hover_text(
-            "Drag to move the eyes closer together or farther apart. 100% is the original spacing.",
-        );
+        ui.place(slot, widget.speed(0.5).suffix("%"))
+            .on_hover_text(hint);
     }
     if button(
         ui,
@@ -300,12 +309,15 @@ pub(super) fn toolbar(ui: &mut Ui, area: Rect, p: &mut Placement, mut spacing: O
         false,
         true,
     ) {
-        if let Some(value) = spacing {
+        if let Detail::Spacing(value) = detail {
             let defaults = crate::eyes::Eyes::default();
             *p = defaults.placement;
             *value = defaults.spacing;
         } else {
             *p = Placement::default();
+            if let Detail::Bend(value) = detail {
+                *value = 0;
+            }
         }
     }
 }
@@ -338,7 +350,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    toolbar(ui, rect(10., 10., 600., 44.), place, None);
+                    toolbar(ui, rect(10., 10., 600., 44.), place, Detail::None);
                     editor.interact(ui, rect(100., 100., 480., 270.), place, Bounds::Mouth);
                 },
             );

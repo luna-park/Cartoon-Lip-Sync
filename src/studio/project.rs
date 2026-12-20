@@ -198,6 +198,7 @@ impl Manifest {
             "Invalid video settings"
         );
         validate_placement(s.placement)?;
+        ensure!((-100..=100).contains(&s.bend), "Invalid mouth bend");
         ensure!(
             !self.editing_eyes
                 || (s.eyes.is_some_and(|e| e.visible)
@@ -547,6 +548,7 @@ mod tests {
         p.settings.enhanced = true;
         p.settings.format = crate::studio::Format::Mov;
         p.settings.placement.scale = 33.;
+        p.settings.bend = -72;
         p.save(&file)?;
         let moved = dir.path().join("moved.cls");
         fs::rename(file, &moved)?;

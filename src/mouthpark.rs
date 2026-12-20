@@ -3,7 +3,8 @@ use tiny_skia::{FillRule, FilterQuality, Paint, PathBuilder, Pixmap, PixmapPaint
 
 pub const FIELD: f32 = 350.;
 
-pub fn sprite(pose: Pose) -> Pixmap {
+pub fn sprite(pose: Pose, bend: i8) -> Pixmap {
+    let mut curve = crate::art::bend::Bend::new(bend);
     // All poses share a single 200 x 200 coordinate space.
     let mut image = Pixmap::new(200, 200).unwrap();
     let mut fill = |mut path: PathBuilder, [r, g, b]: [u8; 3]| {
@@ -11,7 +12,7 @@ pub fn sprite(pose: Pose) -> Pixmap {
         let mut brush = Paint::default();
         brush.set_color_rgba8(r, g, b, 255);
         image.fill_path(
-            &path.finish().unwrap(),
+            &curve.path(&path.finish().unwrap()),
             &brush,
             FillRule::Winding,
             Transform::identity(),
@@ -188,8 +189,8 @@ pub fn sprite(pose: Pose) -> Pixmap {
     }
     image
 }
-pub fn paint(target: &mut Pixmap, pose: Pose, transform: Transform) {
-    let sprite = sprite(pose);
+pub fn paint(target: &mut Pixmap, pose: Pose, transform: Transform, bend: i8) {
+    let sprite = sprite(pose, bend);
     // Keep the reference canvas aligned across poses. Never stretch a narrow vowel to fit.
     let factor = FIELD / 200.;
     target.draw_pixmap(
@@ -209,7 +210,7 @@ pub fn paint(target: &mut Pixmap, pose: Pose, transform: Transform) {
 
 #[test]
 fn mouthpark_r_has_no_detached_white_halo() {
-    let r = sprite(Pose::Rr);
+    let r = sprite(Pose::Rr, 0);
     assert!(
         r.pixels()
             .iter()
@@ -227,7 +228,7 @@ fn thirteen_registered_sprites_with_clear_edges() {
         Pose::Medium,
         Pose::Hush,
     ]) {
-        let sprite = sprite(p);
+        let sprite = sprite(p, 0);
         assert_eq!((sprite.width(), sprite.height()), (200, 200));
         let frame = crate::art::draw(p, crate::art::Style::MouthPark, 480, 270, None);
         assert!(
