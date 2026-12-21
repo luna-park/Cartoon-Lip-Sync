@@ -611,7 +611,7 @@ fn replace_selected_video() -> Result<()> {
     let clip = Arc::new(Clip::test_clip());
     app.export_selection(clip.clone(), path.clone());
     let done = app.job.take().unwrap().recv()??;
-    assert!(matches!(done,Done::Saved(out) if out==path));
+    assert!(matches!(done, Done::Saved(out, _) if out == path));
     let video = fs::read(&path)?;
     assert_eq!(&video[4..8], b"ftyp");
     app.settings.procedural = true;
@@ -634,7 +634,7 @@ fn replace_only_the_file_selected_in_the_dialog() -> Result<()> {
     assert_eq!(fs::read(&path)?, b"previous");
     app.export_selection(clip.clone(), path.clone());
     let done = app.job.take().unwrap().recv()??;
-    assert!(matches!(done,Done::Saved(out) if out==path));
+    assert!(matches!(done, Done::Saved(out, _) if out == path));
     let dat = fs::read(&path)?;
     assert!(dat.starts_with(b"MohoSwitch1"));
     app.settings.format = Format::Png;

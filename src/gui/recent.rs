@@ -1,6 +1,7 @@
 use super::{Studio, Ui, egui, is_project};
 use anyhow::Result;
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -13,10 +14,37 @@ pub(super) struct Recent {
     entries: Vec<PathBuf>,
 }
 
-fn same(a: &Path, b: &Path) -> bool {
+pub(super) fn same(a: &Path, b: &Path) -> bool {
     a == b
         || (cfg!(windows)
             && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase())
+}
+
+fn project_key(path: &Path) -> Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    Ok(if cfg!(windows) {
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    } else {
+        path
+    })
+}
+
+fn read_names(path: &Path) -> Result<BTreeMap<PathBuf, String>> {
+    match fs::read(path) {
+        Ok(data) => Ok(serde_json::from_slice(&data)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+        serde_json::to_writer(tmp.as_file_mut(), value)?;
+        tmp.persist(path).map_err(|e| e.error)?;
+    }
+    Ok(())
 }
 
 impl Recent {
@@ -39,7 +67,7 @@ impl Recent {
                 })
         }
     }
-    fn read(file: PathBuf) -> Self {
+    pub(super) fn read(file: PathBuf) -> Self {
         // Never probe removable or network drives while opening the menu.
         let paths = fs::read(&file)
             .ok()
@@ -60,16 +88,41 @@ impl Recent {
         }
     }
     fn persist(&self) -> Result<()> {
-        if let Some(path) = &self.file
-            && let Some(parent) = path.parent()
-        {
-            fs::create_dir_all(parent)?;
-            let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-            serde_json::to_writer(tmp.as_file_mut(), &self.entries)?;
-            tmp.persist(path).map_err(|e| e.error)?;
+        if let Some(path) = &self.file {
+            write_json(path, &self.entries)?;
         }
         Ok(())
     }
+
+    fn export_file(&self) -> Option<PathBuf> {
+        self.file
+            .as_ref()
+            .map(|p| p.with_file_name("export-names.json"))
+    }
+
+    pub(super) fn export_name(&self, project: &Path) -> Option<String> {
+        let file = self.export_file()?;
+        let key = project_key(project).ok()?;
+        let mut names = read_names(&file).ok()?;
+        names
+            .remove(&key)
+            .filter(|name| Path::new(name).file_name() == Some(name.as_ref()))
+    }
+
+    pub(super) fn store_export_name(&self, project: &Path, name: Option<&str>) -> Result<()> {
+        let Some(file) = self.export_file() else {
+            return Ok(());
+        };
+        let key = project_key(project)?;
+        let mut names = read_names(&file)?;
+        if let Some(name) = name {
+            names.insert(key, name.to_owned());
+        } else if names.remove(&key).is_none() {
+            return Ok(());
+        }
+        write_json(&file, &names)
+    }
+
     fn remember(&mut self, path: &Path) -> Result<()> {
         let path = std::path::absolute(path)?;
         if !is_project(&path) {

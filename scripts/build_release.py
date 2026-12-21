@@ -193,7 +193,7 @@ def assemble(folder, release, packages, version, revision):
         "Projects with eyes require version 0.7.0 or later, even when the eyes are hidden.\n"
         "In Visemes, drag an edge across blocks or press Delete to clear the selection.\n"
         "Save your work as a .cls project. Recent paths are stored in data/recent.json.\n"
-        "Before sharing this folder, clear Recent projects in the Project menu and check for personal files.\n"
+        "Export names and project paths are in data/export-names.json. Share the original ZIP to keep paths private.\n"
         "For command-line help, run CartoonLipSync.exe --help.\n", encoding="utf-8-sig")
     (folder / "README.ru.txt").write_text(
         heading + "Инструкция на английском языке находится в README.txt.\n\n"
@@ -206,8 +206,8 @@ def assemble(folder, release, packages, version, revision):
         "Нажми + Eyes и выбери выражение. Поле Spacing меняет расстояние между глазами.\n"
         "Для проектов с глазами, даже скрытыми, нужна версия 0.7.0 или новее.\n"
         "В Visemes потяни границу поверх соседних блоков или нажми Delete для очистки выделения.\n"
-        "История путей находится в data/recent.json. Перед передачей папки проверь личные файлы\n"
-        "и очисти список через Project → Recent projects → Clear list.\n"
+        "Пути проектов и имена экспорта находятся в data/recent.json и data/export-names.json.\n"
+        "Чтобы не передать личные пути, отправляй исходный ZIP.\n"
         "Справка командной строки доступна по команде CartoonLipSync.exe --help.\n", encoding="utf-8-sig")
     files = {f.relative_to(folder).as_posix(): digest(f)
              for f in sorted(folder.rglob("*")) if f.is_file()}

@@ -1,4 +1,5 @@
 mod canvas;
+mod export_name;
 mod eye_layer;
 mod handles;
 mod track;
@@ -111,7 +112,7 @@ enum Done {
     Filtered(Clip),
     VadReady,
     CurvesReady,
-    Saved(PathBuf),
+    Saved(PathBuf, Format),
     Picture(crate::picture::Picture),
 }
 #[derive(Default)]
@@ -123,6 +124,7 @@ struct Studio {
     history: history::History,
     saved: Project,
     project_path: Option<PathBuf>,
+    last_export: Option<String>,
     pending: Option<Action>,
     closing: bool,
     settings: Settings,
@@ -191,12 +193,12 @@ impl Studio {
         };
         let s = self.settings;
         let ext = s.extension();
-        let stem = clip.path.file_stem().unwrap_or_default().to_string_lossy();
+        let name = self.export_name(&clip);
         let dialog = rfd::FileDialog::new();
         let dialog = if s.format == Format::Png {
             dialog
                 .set_title("Enter a new folder name for the PNG sequence")
-                .set_file_name(format!("{stem}-frames"))
+                .set_file_name(name)
         } else {
             dialog
                 .set_title(if s.format == Format::Dat {
@@ -205,7 +207,7 @@ impl Studio {
                     "Export video"
                 })
                 .add_filter(ext, &[ext])
-                .set_file_name(format!("{stem}-mouth.{ext}"))
+                .set_file_name(name)
         };
         if let Some(path) = dialog.save_file() {
             self.export_selection(clip, path);
@@ -224,7 +226,7 @@ impl Studio {
                 clip.export_selected(&path, s, background.as_ref(), &edits)?;
                 path
             };
-            Ok(Done::Saved(path))
+            Ok(Done::Saved(path, s.format))
         });
     }
     fn play(&mut self) -> Result<()> {
@@ -284,6 +286,9 @@ impl Studio {
                 }
                 Ok(Done::Loaded(c)) => {
                     let before = self.snapshot();
+                    if self.project_path.is_none() {
+                        self.last_export = None;
+                    }
                     self.edits = Edits::default();
                     self.install_clip(Some(Arc::new(c)), 0.);
                     self.history.record(before, &self.snapshot());
@@ -295,8 +300,8 @@ impl Studio {
                 }
                 Ok(Done::Written(path, p, next)) => {
                     self.saved = *p;
-                    self.project_path = Some(path);
                     self.status = "Project saved".into();
+                    self.saved_project_path(path);
                     self.remember_project();
                     if let Some(action) = next {
                         self.proceed(ctx, action);
@@ -307,7 +312,10 @@ impl Studio {
                     self.set_picture(ctx, p);
                     self.history.record(before, &self.snapshot());
                 }
-                Ok(Done::Saved(p)) => self.status = format!("Saved to {}", p.display()),
+                Ok(Done::Saved(p, format)) => {
+                    self.status = format!("Saved to {}", p.display());
+                    self.remember_export(&p, format);
+                }
                 Err(e) => {
                     self.error = true;
                     self.status = format!("{e:#}");

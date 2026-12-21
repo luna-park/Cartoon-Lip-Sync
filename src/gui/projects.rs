@@ -99,6 +99,7 @@ impl Studio {
         .into();
         self.error = false;
         self.saved = p;
+        self.last_export = path.as_deref().and_then(|p| self.recent.export_name(p));
         self.project_path = path;
     }
 
@@ -281,6 +282,79 @@ mod tests {
             app.tick(ctx);
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    #[test]
+    fn export_names_follow_successful_exports_and_project_paths() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let ctx = egui::Context::default();
+        let launch = || Studio {
+            recent: recent::Recent::read(root.join("data/recent.json")),
+            ..Default::default()
+        };
+        let mut app = launch();
+        let mut source = Clip::test_clip();
+        source.path = root.join("Голос.1.wav");
+        let clip = Arc::new(source);
+        app.install_clip(Some(clip.clone()), 0.);
+        app.settings.format = Format::Dat;
+        assert_eq!(app.export_name(&clip), "Голос.1.dat");
+        app.export_selection(clip.clone(), root.join(app.export_name(&clip)));
+        finish(&mut app, &ctx);
+        assert!(root.join("Голос.1.dat").is_file());
+        let path = root.join("Мой проект.2.cls");
+        app.snapshot().save(&path)?;
+        app.saved_project_path(path.clone());
+        assert_eq!(app.export_name(&clip), "Мой проект.2.dat");
+        let original = std::fs::read(&path)?;
+        let before = app.snapshot();
+        app.export_selection(clip.clone(), root.join("Финал.3.dat"));
+        finish(&mut app, &ctx);
+        assert_eq!(app.export_name(&clip), "Финал.3.dat");
+        assert!(app.snapshot().same_content(&before));
+        assert_eq!(std::fs::read(&path)?, original);
+        app.export_selection(clip.clone(), root.join("wrong.wav"));
+        finish(&mut app, &ctx);
+        assert!(app.error);
+        assert_eq!(app.export_name(&clip), "Финал.3.dat");
+        let copy = root.join("copy/Мой проект.2.cls");
+        std::fs::create_dir(copy.parent().unwrap())?;
+        app.snapshot().save(&copy)?;
+        app.saved_project_path(copy.clone());
+        assert_eq!(app.export_name(&clip), "Мой проект.2.dat");
+        app.remember_export(&root.join("Кадры.4"), Format::Png);
+        let mut app = launch();
+        app.open(path);
+        finish(&mut app, &ctx);
+        assert!(!app.error);
+        app.settings.format = Format::Webm;
+        assert_eq!(app.export_name(app.clip.as_ref().unwrap()), "Финал.3.webm");
+        app.open(copy);
+        finish(&mut app, &ctx);
+        assert!(!app.error);
+        app.settings.format = Format::Png;
+        assert_eq!(app.export_name(&clip), "Кадры.4");
+        app.settings.format = Format::Mov;
+        assert_eq!(app.export_name(&clip), "Кадры.4.mov");
+        app.proceed(&ctx, Action::New);
+        app.settings.format = Format::Mp4;
+        assert_eq!(app.export_name(&clip), "Голос.1.mp4");
+        Ok(())
+    }
+
+    #[test]
+    fn first_save_keeps_a_custom_export_name() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut app = Studio::default();
+        let mut clip = Clip::test_clip();
+        clip.path = "audio.wav".into();
+        app.install_clip(Some(Arc::new(clip)), 0.);
+        app.remember_export(PathBuf::from("chosen.mp4").as_path(), Format::Mp4);
+        app.saved_project_path(dir.path().join("project.cls"));
+        app.settings.format = Format::Webm;
+        assert_eq!(app.export_name(app.clip.as_ref().unwrap()), "chosen.webm");
+        Ok(())
     }
 
     #[test]
