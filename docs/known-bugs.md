@@ -49,4 +49,4 @@
 
 В первой реализации на базе 568865f после быстрого уменьшения холста колесо над открытой шкалой не давало ожидаемого приближения. Сглаживание egui переносило часть предыдущего движения между областями. Теперь каждая область реагирует только на новые события колеса под указателем.
 
-Исправлено в ветке feat/preview-canvas. В Windows dev прошёл [тест wheel_respects_canvas_limits_and_open_track](../src/gui/canvas.rs). Локальные журналы до и после исправления в tasks/preview-canvas/check.log и final.log. После слияния повторить тест на main.
+Исправлено и повторно проверено в main на 57a5f8f. В Windows dev прошёл [тест wheel_respects_canvas_limits_and_open_track](../src/gui/canvas.rs). Локальные журналы до и после исправления в tasks/preview-canvas/check.log и final.log. После слияния тест прошёл повторно, журнал в tasks/preview-canvas/main.log. Закрыто.
