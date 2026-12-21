@@ -1,3 +1,4 @@
+mod canvas;
 mod eye_layer;
 mod handles;
 mod track;
@@ -67,6 +68,38 @@ fn button(ui: &mut Ui, r: Rect, text: &str, active: bool, enabled: bool) -> bool
     .clicked()
         && enabled
 }
+// A smoothed wheel delta can spill into the other view when the pointer
+// crosses between the canvas and the timeline. Route only fresh events.
+fn wheel_delta(ui: &Ui) -> egui::Vec2 {
+    ui.input(|i| {
+        let mut total = egui::Vec2::ZERO;
+        for event in &i.events {
+            if let egui::Event::MouseWheel {
+                unit,
+                delta,
+                modifiers,
+                phase: egui::TouchPhase::Move,
+            } = event
+                && !modifiers.command
+                && !modifiers.ctrl
+            {
+                let scale = match unit {
+                    egui::MouseWheelUnit::Point => 1.,
+                    egui::MouseWheelUnit::Line => 40.,
+                    egui::MouseWheelUnit::Page => i.viewport_rect().height(),
+                };
+                total += scale
+                    * match (modifiers.shift, modifiers.alt) {
+                        (true, false) => vec2(delta.x + delta.y, 0.),
+                        (false, true) => vec2(0., delta.x + delta.y),
+                        _ => *delta,
+                    };
+            }
+        }
+        total
+    })
+}
+
 fn clock(t: f64) -> String {
     format!("{:02}:{:05.2}", t as usize / 60, t % 60.)
 }
@@ -93,6 +126,7 @@ struct Studio {
     pending: Option<Action>,
     closing: bool,
     settings: Settings,
+    canvas: canvas::Canvas,
     editor: handles::Editor,
     photo: Option<Photo>,
     layer: Layer,
@@ -522,8 +556,17 @@ impl Studio {
     fn preview(&mut self, ui: &mut Ui, area: Rect) {
         let s = self.settings;
         let scale = (area.width() / s.width as f32).min(area.height() / s.height as f32);
-        let r =
-            Rect::from_center_size(area.center(), vec2(s.width as f32, s.height as f32) * scale);
+        let fitted = vec2(s.width as f32, s.height as f32) * scale;
+        let clip = ui.clip_rect();
+        ui.shrink_clip_rect(area);
+        let frame = self.canvas.navigate(ui, area, fitted);
+        self.paint_preview(ui, area, frame);
+        self.canvas.controls(ui, area);
+        ui.set_clip_rect(clip);
+    }
+
+    fn paint_preview(&mut self, ui: &mut Ui, area: Rect, r: Rect) {
+        let s = self.settings;
         let selection = if self.layer == Layer::Eyes
             && let Some(eyes) = &mut self.settings.eyes
         {
@@ -553,6 +596,7 @@ impl Studio {
         if let Some([a, b, c]) = s.background() {
             p.rect_filled(r, 0, C::from_rgb(a, b, c));
         } else {
+            let r = area.intersect(r);
             let tiles = p.with_clip_rect(r);
             for y in 0..=(r.height() / 18.) as usize {
                 for x in 0..=(r.width() / 18.) as usize {

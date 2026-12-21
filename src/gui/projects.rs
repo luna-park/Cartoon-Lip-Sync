@@ -88,6 +88,7 @@ impl Studio {
         self.editor = Default::default();
     }
     pub(super) fn restore(&mut self, ctx: &egui::Context, path: Option<PathBuf>, p: Project) {
+        self.canvas = Default::default();
         self.history = Default::default();
         self.apply_scene(ctx, &p);
         self.status = if path.is_some() {

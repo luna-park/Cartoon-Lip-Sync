@@ -514,7 +514,7 @@ impl Studio {
                 && let Some(pt) = ui.input(|i| i.pointer.hover_pos())
                 && wave.union(lane).contains(pt)
             {
-                let scroll = ui.input(|i| i.smooth_scroll_delta);
+                let scroll = wheel_delta(ui);
                 if scroll.y != 0. {
                     self.track.zoom(
                         n,

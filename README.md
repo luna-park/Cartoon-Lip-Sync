@@ -25,6 +25,10 @@ Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releas
 3. Choose Cutout (default), Toon, Comic or MouthPark. Older projects using Pop or Ink now open with Toon or Comic respectively. Open **Visemes** to edit the mouth shapes. Select a block and pick a replacement, or drag a boundary to adjust timing. Use the arrow keys to step through frames and **Ctrl+Z** to undo.
 4. Save the editable scene with **Ctrl+S**. Choose an output format and click the export button to render it.
 
+## Preview navigation
+
+Scroll over the preview to zoom in up to 8x around the pointer. Drag with the middle mouse button to pan. Click "Fit" to see the whole frame again. Left-drag still edits the selected layer. The view does not affect the saved project or export.
+
 ## Viseme editing
 
 In **Visemes**, drag a boundary across as many neighboring blocks as needed. Drag back before releasing to restore the part you no longer cover. For backing vocals or a phone tone, select the interval and press **Delete**. With no selection, Delete clears the block at the playhead. The gap follows **Hide mouth during pauses** and switches between Hidden and Rest without shifting the audio. **Hide** always hides the mouth. **Revert** restores automatic timing.
