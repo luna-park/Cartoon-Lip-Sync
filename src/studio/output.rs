@@ -122,13 +122,17 @@ pub(super) fn write_sequence(
     dir: &Path,
     s: Settings,
     frames: &[Option<Pose>],
+    eye_pose: impl Fn(usize) -> Option<crate::eyes::EyePose>,
     render: impl Fn(usize, Option<Pose>) -> Vec<u8>,
 ) -> Result<()> {
     fs::create_dir(dir)?;
     let mut cache = HashMap::new();
+    let mut previous = None;
     for (i, &pose) in frames.iter().enumerate() {
+        let current = eye_pose(i);
         // A repeated viseme can have different geometry on every frame.
-        if s.procedural && pose.is_some() {
+        if current != previous || (s.procedural && pose.is_some()) {
+            previous = current;
             cache.clear();
         }
         let bytes = match cache.entry(pose) {

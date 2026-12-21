@@ -322,13 +322,32 @@ impl Clip {
         edits: &Edits,
     ) -> Result<()> {
         ensure!(
+            !out.try_exists()?,
+            "The destination already exists. Choose a different name."
+        );
+        self.export_selected(out, s, picture, edits)
+    }
+
+    /// The native save dialog has approved this exact destination. Files are
+    /// replaced only by the final rename from the sibling staging directory.
+    pub fn export_selected(
+        &self,
+        out: &Path,
+        s: Settings,
+        picture: Option<&Picture>,
+        edits: &Edits,
+    ) -> Result<()> {
+        ensure!(
             !s.detect_speech || self.has_vad(),
             "Run speech detection before exporting"
         );
-        ensure!(
-            !out.try_exists()?,
-            "The file already exists. Choose a different name."
-        );
+        if out.try_exists()? {
+            ensure!(
+                s.format != Format::Png,
+                "Choose a new folder for the PNG sequence."
+            );
+            ensure!(out.is_file(), "Choose a file as the export destination.");
+        }
         ensure!(
             s.format == Format::Png
                 || out
@@ -350,13 +369,22 @@ impl Clip {
             fs::rename(temp, out)?;
             return Ok(());
         }
-        // Compose once per export. Each cached pose starts with the same premultiplied background.
+        // Static eyes can be baked into the background once.
         let mut base = if let Some(picture) = picture {
             picture.render(s.width, s.height, s.background())
         } else {
             art::canvas(s.width, s.height, s.background())
         };
-        if let Some(eyes) = s.eyes.filter(|e| e.visible) {
+        let visible = s.eyes.filter(|e| e.visible);
+        let dynamic = visible.is_some() && edits.has_eyes();
+        let eye_pose = |i| {
+            if dynamic {
+                edits.eye_at(i, s.fps, self.stereo.len() / 2)
+            } else {
+                None
+            }
+        };
+        if let Some(eyes) = visible.filter(|_| !dynamic) {
             eyes.expression.draw(
                 &mut base,
                 eyes.placement.transform(s.width as f32, s.height as f32),
@@ -368,30 +396,32 @@ impl Clip {
             "Procedural animation requires mouth curves"
         );
         let render = |i: usize, pose: Option<Pose>| {
+            let mut canvas = base.clone();
+            if let Some(eyes) = visible.filter(|_| dynamic) {
+                let eyes = eye_pose(i).unwrap_or_else(|| eyes.into());
+                eyes.expression.draw(
+                    &mut canvas,
+                    eyes.placement.transform(s.width as f32, s.height as f32),
+                    eyes.spacing,
+                );
+            }
             if s.procedural
                 && let Some(p) = pose
             {
                 art::procedural_on(
                     s.style,
                     self.motion(i, s.fps, p, edits),
-                    base.clone(),
+                    canvas,
                     s.placement,
                     s.format.alpha(),
                     s.bend,
                 )
             } else {
-                art::draw_on(
-                    pose,
-                    s.style,
-                    base.clone(),
-                    s.placement,
-                    s.format.alpha(),
-                    s.bend,
-                )
+                art::draw_on(pose, s.style, canvas, s.placement, s.format.alpha(), s.bend)
             }
         };
         if s.format == Format::Png {
-            output::write_sequence(&temp, s, &frames, render)?;
+            output::write_sequence(&temp, s, &frames, eye_pose, render)?;
             fs::rename(temp, out)?;
             return Ok(());
         }
@@ -483,7 +513,13 @@ impl Clip {
             .spawn()?;
         let mut pipe = ff.stdin.take().unwrap();
         let mut cache = std::collections::HashMap::new();
+        let mut previous = None;
         let written = frames.into_iter().enumerate().try_for_each(|(i, p)| {
+            let current = eye_pose(i);
+            if previous != current {
+                cache.clear();
+                previous = current;
+            }
             if s.procedural && p.is_some() {
                 pipe.write_all(&render(i, p))
             } else {
@@ -643,6 +679,64 @@ pub fn generate(args: &[PathBuf]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires FFmpeg"]
+    fn eye_video_changes_during_silence() -> Result<()> {
+        let clip = Clip::test_clip();
+        let mut edits = Edits::default();
+        edits.set_eye(
+            2..5,
+            10,
+            48000,
+            Some(crate::eyes::EyePose {
+                expression: crate::eyes::Expression::Angry,
+                ..crate::eyes::Eyes::default().into()
+            }),
+        );
+        let mut moved = edits.eye_at(2, 10, 48000).unwrap();
+        moved.placement.y = 65.;
+        edits.set_eye(5..7, 10, 48000, Some(moved));
+        let settings = Settings {
+            format: Format::Mp4,
+            width: 320,
+            height: 180,
+            fps: 10,
+            eyes: Some(Default::default()),
+            hide_silence: true,
+            ..Default::default()
+        };
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("eyes.mp4");
+        clip.export(&path, settings, None, &edits)?;
+        let frames = crate::execute(
+            crate::ffmpeg()?
+                .args(["-v", "error", "-i"])
+                .arg(path)
+                .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]),
+        )?;
+        let bytes = (settings.width * settings.height * 3) as usize;
+        assert_eq!(frames.len(), 10 * bytes);
+        let diff = |first: usize, n: usize| {
+            frames[first * bytes..(first + 1) * bytes]
+                .iter()
+                .zip(&frames[n * bytes..(n + 1) * bytes])
+                .filter(|(a, b)| a.abs_diff(**b) > 50)
+                .count()
+        };
+        for n in 0..10 {
+            assert_eq!(
+                diff(0, n) > 150,
+                (2..7).contains(&n),
+                "frame {n}, changed channels {}",
+                diff(0, n)
+            );
+            if (2..7).contains(&n) {
+                assert_eq!(diff(2, n) > 150, n >= 5);
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn speech_mask_respects_manual_frames_fps_and_hide() {
         let mut clip = Clip::test_clip();

@@ -20,7 +20,7 @@ use tempfile::NamedTempFile;
 use tiny_skia::{IntSize, Pixmap};
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 const MAX_MANIFEST: u64 = 4 * 1024 * 1024;
 const MAX_PCM: u64 = 512 * 1024 * 1024;
 
@@ -62,6 +62,8 @@ struct Manifest {
     editing_eyes: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     edits: Vec<Span>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    eye_edits: Vec<Span<crate::eyes::EyePose>>,
     format: u32,
     settings: Settings,
     audio: Option<Audio>,
@@ -142,7 +144,7 @@ fn decode(ids: Vec<u8>) -> Result<Vec<Pose>> {
         .collect()
 }
 
-fn validate_placement(p: Placement) -> Result<()> {
+pub(super) fn validate_placement(p: Placement) -> Result<()> {
     ensure!(
         (0.0..=100.0).contains(&p.x)
             && (0.0..=100.0).contains(&p.y)
@@ -153,9 +155,11 @@ fn validate_placement(p: Placement) -> Result<()> {
     Ok(())
 }
 
-fn file_version(settings: Settings, edits: &[Span]) -> u32 {
-    if settings.eyes.is_some() {
+fn file_version(settings: Settings, edits: &[Span], animated: bool) -> u32 {
+    if animated {
         VERSION
+    } else if settings.eyes.is_some() {
+        4
     } else if settings.detect_speech {
         3
     } else if edits.is_empty() {
@@ -174,12 +178,15 @@ impl Manifest {
         );
         ensure!(
             (self.edits.is_empty() || self.audio.is_some())
-                && self.format == file_version(self.settings, &self.edits)
+                && (self.eye_edits.is_empty()
+                    || (self.settings.eyes.is_some() && self.audio.is_some()))
+                && self.format
+                    == file_version(self.settings, &self.edits, !self.eye_edits.is_empty())
                 && self
                     .audio
                     .as_ref()
                     .is_none_or(|a| a.vad_pauses.is_some() == self.settings.detect_speech),
-            "The viseme data does not match the project format"
+            "The timeline data does not match the project format"
         );
         let s = self.settings;
         ensure!(
@@ -284,7 +291,8 @@ impl Project {
         ensure!(is_project(path), "Use the .cls file extension");
         let manifest = Manifest {
             editing_eyes: self.editing_eyes,
-            format: file_version(self.settings, &self.edits.0),
+            format: file_version(self.settings, &self.edits.mouth, self.edits.has_eyes()),
+            eye_edits: self.edits.eyes.as_ref().clone(),
             edits: self.edits.for_project(self.settings.hide_silence),
             settings: self.settings,
             filter: self.filter,
@@ -381,7 +389,10 @@ impl Project {
             "Unexpected project contents"
         );
         let mut result = Self {
-            edits: Edits::from_project(manifest.edits)?,
+            edits: Edits {
+                eyes: Arc::new(manifest.eye_edits),
+                ..Edits::from_project(manifest.edits)?
+            },
             settings: manifest.settings,
             editing_eyes: manifest.editing_eyes,
             filter: manifest.filter,
@@ -459,6 +470,60 @@ pub fn is_project(path: &Path) -> bool {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn eye_intervals_round_trip_and_change_png_with_a_static_mouth() -> Result<()> {
+        use crate::eyes::{Expression, Eyes};
+        use crate::studio::Format;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("eyes.cls");
+        let mut clip = Clip::test_clip();
+        clip.path = "speech.wav".into();
+        let mut p = Project {
+            clip: Some(Arc::new(clip)),
+            ..Default::default()
+        };
+        p.settings.width = 160;
+        p.settings.height = 90;
+        p.settings.fps = 10;
+        p.settings.format = Format::Png;
+        p.settings.hide_silence = true;
+        let mut pose = crate::eyes::EyePose::from(Eyes::default());
+        pose.expression = Expression::Angry;
+        pose.placement.x = 30.;
+        pose.placement.y = 45.;
+        pose.placement.angle = 12.;
+        pose.placement.scale = 60.;
+        pose.spacing = 71;
+        p.edits.set_eye(2..5, 10, 48000, Some(pose));
+        assert!(p.save(&path).is_err());
+        p.settings.eyes = Some(Eyes::default());
+        p.save(&path)?;
+        let q = Project::open(&path)?;
+        assert_eq!(q.edits, p.edits);
+        let mut zip = ZipArchive::new(File::open(&path)?)?;
+        let mut manifest: Manifest =
+            serde_json::from_slice(&read_entry(&mut zip, "project.json", MAX_MANIFEST)?)?;
+        assert_eq!(manifest.format, 5);
+        manifest.format = 4;
+        assert!(manifest.validate().is_err());
+        assert_eq!(q.edits.eye_at(11, 60, 48000), None);
+        assert_eq!(q.edits.eye_at(12, 60, 48000), Some(pose));
+        assert_eq!(q.edits.eye_at(29, 60, 48000), Some(pose));
+        assert_eq!(q.edits.eye_at(30, 60, 48000), None);
+        let clip = q.clip.as_ref().unwrap();
+        for visible in [true, false] {
+            let mut settings = q.settings;
+            settings.eyes.as_mut().unwrap().visible = visible;
+            let out = dir.path().join(format!("frames-{visible}"));
+            clip.export(&out, settings, None, &q.edits)?;
+            let frame = |n| fs::read(out.join(format!("frame-{n:06}.png"))).unwrap();
+            assert_eq!(frame(2), frame(6));
+            assert_eq!(frame(3), frame(5));
+            assert_eq!(frame(2) != frame(3), visible);
+        }
+        Ok(())
+    }
 
     #[test]
     fn version_three_carries_vad_only_when_enabled() -> Result<()> {

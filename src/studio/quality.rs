@@ -163,7 +163,10 @@ fn sample() -> Result<()> {
             project.save(&path)?;
             let loaded = project::Project::open(&path)?;
             ensure!(
-                loaded.edits.is_empty() && loaded.settings.detect_speech && loaded.filter,
+                !loaded.edits.has_mouth_edits()
+                    && !loaded.edits.has_eyes()
+                    && loaded.settings.detect_speech
+                    && loaded.filter,
                 "VAD preview did not round-trip"
             );
         }

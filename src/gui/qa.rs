@@ -596,3 +596,50 @@ fn mouth_bend_follows_history_and_project_without_moving_the_eyes() -> Result<()
     assert_eq!(Project::open(&path)?.settings.bend, -60);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires FFmpeg"]
+fn replace_selected_video() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("ролик.mp4");
+    fs::write(&path, b"previous")?;
+    let mut app = Studio::default();
+    app.settings.format = Format::Mp4;
+    app.settings.width = 160;
+    app.settings.height = 90;
+    app.settings.fps = 10;
+    let clip = Arc::new(Clip::test_clip());
+    app.export_selection(clip.clone(), path.clone());
+    let done = app.job.take().unwrap().recv()??;
+    assert!(matches!(done,Done::Saved(out) if out==path));
+    let video = fs::read(&path)?;
+    assert_eq!(&video[4..8], b"ftyp");
+    app.settings.procedural = true;
+    app.export_selection(clip, path.clone());
+    assert!(app.job.take().unwrap().recv()?.is_err());
+    assert_eq!(fs::read(path)?, video);
+    Ok(())
+}
+
+#[test]
+fn replace_only_the_file_selected_in_the_dialog() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("mouth.dat");
+    fs::write(&path, b"previous")?;
+    let mut app = Studio::default();
+    let clip = Arc::new(Clip::test_clip());
+    app.settings.format = Format::Dat;
+    app.export_selection(clip.clone(), dir.path().join("mouth"));
+    assert!(app.job.take().unwrap().recv()?.is_err());
+    assert_eq!(fs::read(&path)?, b"previous");
+    app.export_selection(clip.clone(), path.clone());
+    let done = app.job.take().unwrap().recv()??;
+    assert!(matches!(done,Done::Saved(out) if out==path));
+    let dat = fs::read(&path)?;
+    assert!(dat.starts_with(b"MohoSwitch1"));
+    app.settings.format = Format::Png;
+    app.export_selection(clip, dir.path().to_owned());
+    assert!(app.job.take().unwrap().recv()?.is_err());
+    assert_eq!(fs::read(path)?, dat);
+    Ok(())
+}

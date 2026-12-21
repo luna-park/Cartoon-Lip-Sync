@@ -1,15 +1,15 @@
 //! Overrides use 48 kHz stereo pair indices, independent of the display frame rate.
 use super::project::POSES;
-use crate::Pose;
+use crate::{Pose, eyes::EyePose};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{ops::Range, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Span {
+pub(super) struct Span<T = u8> {
     start: u64,
     end: u64,
-    pose: u8,
+    pose: T,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     deleted: bool,
 }
@@ -23,16 +23,74 @@ pub enum Edit {
 
 const HIDDEN: u8 = POSES.len() as u8;
 
-#[derive(Clone, Default, Debug, PartialEq, Eq)]
-pub struct Edits(pub(super) Arc<Vec<Span>>);
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Edits {
+    pub(super) mouth: Arc<Vec<Span>>,
+    pub(super) eyes: Arc<Vec<Span<EyePose>>>,
+}
+
+fn replace<T: Copy + PartialEq>(
+    spans: &mut Arc<Vec<Span<T>>>,
+    frames: Range<usize>,
+    fps: usize,
+    samples: usize,
+    value: Option<(T, bool)>,
+    merge: bool,
+) {
+    let at = |frame: usize| (frame as u64 * 48000 / fps as u64).min(samples as u64);
+    let (start, end) = (at(frames.start), at(frames.end));
+    if start >= end {
+        return;
+    }
+    let mut result = Vec::<Span<T>>::new();
+    let mut push = |s: Span<T>| {
+        if merge
+            && let Some(prev) = result.last_mut()
+            && prev.end == s.start
+            && prev.pose == s.pose
+            && prev.deleted == s.deleted
+        {
+            prev.end = s.end;
+        } else {
+            result.push(s);
+        }
+    };
+    for s in spans.iter().filter(|s| s.start < start) {
+        push(Span {
+            end: s.end.min(start),
+            ..*s
+        });
+    }
+    if let Some((pose, deleted)) = value {
+        push(Span {
+            start,
+            end,
+            pose,
+            deleted,
+        });
+    }
+    for s in spans.iter().filter(|s| s.end > end) {
+        push(Span {
+            start: s.start.max(end),
+            ..*s
+        });
+    }
+    *spans = Arc::new(result);
+}
+
+fn lookup<T>(spans: &[Span<T>], frame: usize, fps: usize, samples: usize) -> Option<usize> {
+    let t = ((2 * frame as u64 + 1) * 24000 / fps as u64).min(samples.saturating_sub(1) as u64);
+    let index = spans.partition_point(|s| s.end <= t);
+    (t >= spans.get(index)?.start).then_some(index)
+}
 
 impl Edits {
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    pub fn has_mouth_edits(&self) -> bool {
+        !self.mouth.is_empty()
     }
     pub(super) fn validate(&self, samples: usize) -> Result<()> {
         let mut last = 0;
-        for s in self.0.iter() {
+        for s in self.mouth.iter() {
             ensure!(
                 last <= s.start
                     && s.start < s.end
@@ -42,12 +100,25 @@ impl Edits {
             );
             last = s.end;
         }
+        last = 0;
+        for s in self.eyes.iter() {
+            ensure!(
+                last <= s.start && s.start < s.end && s.end <= samples as u64 && !s.deleted,
+                "Invalid eye intervals"
+            );
+            super::project::validate_placement(s.pose.placement)?;
+            ensure!(
+                (crate::eyes::MIN_SPACING..=crate::eyes::MAX_SPACING).contains(&s.pose.spacing),
+                "Invalid eye interval spacing"
+            );
+            last = s.end;
+        }
         Ok(())
     }
 
     // Keep an ordinary Rest/Hidden code for readers that ignore the optional flag.
     pub(super) fn for_project(&self, hide: bool) -> Vec<Span> {
-        let mut spans = self.0.as_ref().clone();
+        let mut spans = self.mouth.as_ref().clone();
         for s in &mut spans {
             if s.deleted {
                 s.pose = if hide { HIDDEN } else { 0 };
@@ -63,7 +134,10 @@ impl Edits {
                 s.pose = 0;
             }
         }
-        Ok(Self(Arc::new(spans)))
+        Ok(Self {
+            mouth: Arc::new(spans),
+            ..Default::default()
+        })
     }
 
     #[cfg(test)]
@@ -78,30 +152,7 @@ impl Edits {
     }
 
     pub fn set(&mut self, frames: Range<usize>, fps: usize, samples: usize, value: Option<Edit>) {
-        let at = |frame: usize| (frame as u64 * 48000 / fps as u64).min(samples as u64);
-        let (start, end) = (at(frames.start), at(frames.end));
-        if start >= end {
-            return;
-        }
-        let mut result = Vec::<Span>::new();
-        let mut push = |s: Span| {
-            if let Some(prev) = result.last_mut()
-                && prev.end == s.start
-                && prev.pose == s.pose
-                && prev.deleted == s.deleted
-            {
-                prev.end = s.end;
-            } else {
-                result.push(s);
-            }
-        };
-        for s in self.0.iter().filter(|s| s.start < start) {
-            push(Span {
-                end: s.end.min(start),
-                ..*s
-            });
-        }
-        if let Some(edit) = value {
+        let value = value.map(|edit| {
             let pose = match edit {
                 Edit::Gap => 0,
                 Edit::Fixed(None) => HIDDEN,
@@ -109,36 +160,54 @@ impl Edits {
                     POSES.iter().position(|v| *v == p).expect("registered pose") as u8
                 }
             };
-            push(Span {
-                start,
-                end,
-                pose,
-                deleted: edit == Edit::Gap,
-            });
-        }
-        for s in self.0.iter().filter(|s| s.end > end) {
-            push(Span {
-                start: s.start.max(end),
-                ..*s
-            });
-        }
-        self.0 = Arc::new(result);
+            (pose, edit == Edit::Gap)
+        });
+        replace(&mut self.mouth, frames, fps, samples, value, true);
     }
 
+    pub fn set_eye(
+        &mut self,
+        frames: Range<usize>,
+        fps: usize,
+        samples: usize,
+        value: Option<EyePose>,
+    ) {
+        replace(
+            &mut self.eyes,
+            frames,
+            fps,
+            samples,
+            value.map(|e| (e, false)),
+            false,
+        );
+    }
+    pub fn eye_at(&self, frame: usize, fps: usize, samples: usize) -> Option<EyePose> {
+        self.eye_index(frame, fps, samples)
+            .map(|i| self.eyes[i].pose)
+    }
+    pub fn eye_index(&self, frame: usize, fps: usize, samples: usize) -> Option<usize> {
+        lookup(&self.eyes, frame, fps, samples)
+    }
+    pub fn update_eye(&mut self, index: usize, pose: EyePose) {
+        Arc::make_mut(&mut self.eyes)[index].pose = pose;
+    }
+    pub fn has_eyes(&self) -> bool {
+        !self.eyes.is_empty()
+    }
+    pub fn clear_eyes(&mut self) {
+        self.eyes = Default::default();
+    }
     pub fn at(&self, frame: usize, fps: usize, samples: usize) -> Option<Edit> {
-        let t = ((2 * frame as u64 + 1) * 24000 / fps as u64).min(samples.saturating_sub(1) as u64);
-        let s = self.0.get(self.0.partition_point(|s| s.end <= t))?;
-        (t >= s.start).then(|| {
-            if s.deleted {
-                Edit::Gap
-            } else {
-                Edit::Fixed(POSES.get(s.pose as usize).copied())
-            }
+        let s = &self.mouth[lookup(&self.mouth, frame, fps, samples)?];
+        Some(if s.deleted {
+            Edit::Gap
+        } else {
+            Edit::Fixed(POSES.get(s.pose as usize).copied())
         })
     }
 
     pub fn apply(&self, frames: &mut [Option<Pose>], fps: usize, samples: usize, hide: bool) {
-        if self.is_empty() {
+        if !self.has_mouth_edits() {
             return;
         }
         for (i, p) in frames.iter_mut().enumerate() {
@@ -164,14 +233,14 @@ mod tests {
         assert_eq!(e.at(3, 24, 48001), Some(Edit::Fixed(None)));
         assert_eq!(e.at(24, 24, 48001), paint.map(Edit::Fixed));
         e.assign(3..8, 24, 48001, paint);
-        assert_eq!(e.0.len(), 1);
+        assert_eq!(e.mouth.len(), 1);
         e.assign(2..22, 24, 48001, None);
         assert_eq!(e.at(2, 24, 48001), None);
         assert_eq!(e.at(22, 24, 48001), paint.map(Edit::Fixed));
         assert!(e.validate(48001).is_ok());
         assert!(e.validate(48000).is_err());
         e.assign(0..25, 24, 48001, None);
-        assert!(e.is_empty());
+        assert!(!e.has_mouth_edits());
     }
     #[test]
     fn deleted_span_keeps_old_player_fallback_and_stays_distinct_from_manual_rest() -> Result<()> {
@@ -224,7 +293,14 @@ mod tests {
                 deleted: false,
             },
         ] {
-            assert!(Edits(Arc::new(vec![a, b])).validate(1000).is_err());
+            assert!(
+                Edits {
+                    mouth: Arc::new(vec![a, b]),
+                    ..Default::default()
+                }
+                .validate(1000)
+                .is_err()
+            );
         }
     }
 }

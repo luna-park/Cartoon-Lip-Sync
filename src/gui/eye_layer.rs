@@ -1,5 +1,5 @@
 use super::{BUTTON, MINT, Studio, button, rect};
-use crate::eyes::{Expression, HEIGHT, WIDTH};
+use crate::eyes::{Expression, EyePose, HEIGHT, WIDTH};
 use eframe::egui::{self, Color32, Rect, Ui, vec2};
 
 fn texture(
@@ -22,10 +22,43 @@ fn texture(
 }
 
 impl Studio {
-    pub(super) fn paint_eyes(&mut self, ui: &Ui, frame: Rect) {
-        let Some(eyes) = self.settings.eyes.filter(|e| e.visible) else {
-            return;
-        };
+    pub(super) fn eye_icon(&mut self, ui: &Ui, expr: Expression) -> egui::TextureId {
+        self.eye_thumbnails
+            .entry(expr)
+            .or_insert_with(|| {
+                texture(
+                    ui,
+                    expr,
+                    crate::eyes::DEFAULT_SPACING,
+                    90,
+                    35,
+                    90. / WIDTH as f32,
+                )
+            })
+            .id()
+    }
+    pub(super) fn eye_override(&self, frame: usize) -> Option<EyePose> {
+        self.edits.eye_at(frame, self.settings.fps, self.samples())
+    }
+    pub(super) fn current_eyes(&self) -> Option<EyePose> {
+        let base = self.settings.eyes.filter(|eyes| eyes.visible)?;
+        Some(
+            self.eye_override(self.current_frame())
+                .unwrap_or_else(|| base.into()),
+        )
+    }
+    pub(super) fn store_eye_transform(&mut self, pose: EyePose) {
+        if let Some(index) =
+            self.edits
+                .eye_index(self.current_frame(), self.settings.fps, self.samples())
+        {
+            self.edits.update_eye(index, pose);
+        } else if let Some(base) = &mut self.settings.eyes {
+            base.placement = pose.placement;
+            base.spacing = pose.spacing;
+        }
+    }
+    pub(super) fn paint_eyes(&mut self, ui: &Ui, frame: Rect, eyes: EyePose) {
         // Keep only the current pair while dragging the spacing field. Placement
         // changes rotate and scale the same mesh without regenerating the texture.
         let width = (crate::eyes::half_distance(eyes.spacing).ceil() as u32 + 64) * 2;
@@ -66,25 +99,13 @@ impl Studio {
                 .fill(BUTTON)
                 .corner_radius(8),
         );
+        let menu = menu.on_hover_text("Base expression for frames without an eye block");
         egui::Popup::menu(&menu).show(|ui| {
             ui.spacing_mut().item_spacing = vec2(5., 5.);
             for row in Expression::ALL.chunks(4) {
                 ui.horizontal(|ui| {
                     for &expr in row {
-                        let id = self
-                            .eye_thumbnails
-                            .entry(expr)
-                            .or_insert_with(|| {
-                                texture(
-                                    ui,
-                                    expr,
-                                    crate::eyes::DEFAULT_SPACING,
-                                    90,
-                                    35,
-                                    90. / WIDTH as f32,
-                                )
-                            })
-                            .id();
+                        let id = self.eye_icon(ui, expr);
                         let selected = eyes.expression == expr;
                         let image = egui::Image::new((id, vec2(90., 35.)));
                         let thumb = egui::Button::image(image)
@@ -114,10 +135,12 @@ impl Studio {
                 rect(end - 36., y, 36., 28.),
                 egui::Button::new("×").fill(BUTTON).corner_radius(8),
             )
-            .on_hover_text("Remove eyes from the project")
+            .on_hover_text("Remove eyes and their timeline from the project")
             .clicked()
         {
             self.settings.eyes = None;
+            self.edits.clear_eyes();
+            self.track.close_eyes();
             self.select_layer(super::Layer::Mouth);
         }
     }

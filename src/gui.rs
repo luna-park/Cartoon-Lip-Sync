@@ -189,8 +189,7 @@ impl Studio {
         let Some(clip) = self.clip.clone() else {
             return;
         };
-        let (s, background) = self.export_snapshot();
-        let edits = self.edits.clone();
+        let s = self.settings;
         let ext = s.extension();
         let stem = clip.path.file_stem().unwrap_or_default().to_string_lossy();
         let dialog = rfd::FileDialog::new();
@@ -209,16 +208,24 @@ impl Studio {
                 .set_file_name(format!("{stem}-mouth.{ext}"))
         };
         if let Some(path) = dialog.save_file() {
+            self.export_selection(clip, path);
+        }
+    }
+    fn export_selection(&mut self, clip: Arc<Clip>, path: PathBuf) {
+        let (s, background) = self.export_snapshot();
+        let edits = self.edits.clone();
+        self.start("Exporting…", move || {
+            // An extension added here changes the path approved in the dialog.
             let path = if s.format != Format::Png && path.extension().is_none() {
-                path.with_extension(ext)
+                let target = path.with_extension(s.extension());
+                clip.export(&target, s, background.as_ref(), &edits)?;
+                target
             } else {
+                clip.export_selected(&path, s, background.as_ref(), &edits)?;
                 path
             };
-            self.start("Exporting…", move || {
-                clip.export(&path, s, background.as_ref(), &edits)?;
-                Ok(Done::Saved(path))
-            });
-        }
+            Ok(Done::Saved(path))
+        });
     }
     fn play(&mut self) -> Result<()> {
         if self.sink.is_some() {
@@ -553,22 +560,37 @@ impl Studio {
             self.export_video();
         }
     }
-    fn preview(&mut self, ui: &mut Ui, area: Rect) {
+    fn preview(&mut self, ui: &mut Ui, area: Rect, eyes: &mut Option<crate::eyes::EyePose>) {
         let s = self.settings;
         let scale = (area.width() / s.width as f32).min(area.height() / s.height as f32);
         let fitted = vec2(s.width as f32, s.height as f32) * scale;
         let clip = ui.clip_rect();
         ui.shrink_clip_rect(area);
         let frame = self.canvas.navigate(ui, area, fitted);
-        self.paint_preview(ui, area, frame);
+        self.paint_preview(ui, area, frame, eyes);
+        if self.layer == Layer::Eyes && self.edits.has_eyes() && self.sink.is_none() {
+            let text = match self.eye_override(self.current_frame()) {
+                Some(pose) => format!("Eye block · {:?}", pose.expression),
+                None => "Base eyes".to_owned(),
+            };
+            let tag = rect(area.left() + 8., area.bottom() - 32., 164., 24.);
+            ui.painter().rect_filled(tag, 6, PANEL);
+            label(ui, tag.left() + 8., tag.center().y, 13., MINT, &text);
+        }
         self.canvas.controls(ui, area);
         ui.set_clip_rect(clip);
     }
 
-    fn paint_preview(&mut self, ui: &mut Ui, area: Rect, r: Rect) {
+    fn paint_preview(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        r: Rect,
+        eyes: &mut Option<crate::eyes::EyePose>,
+    ) {
         let s = self.settings;
         let selection = if self.layer == Layer::Eyes
-            && let Some(eyes) = &mut self.settings.eyes
+            && let Some(eyes) = eyes.as_mut()
         {
             self.editor.interact(
                 ui,
@@ -611,7 +633,9 @@ impl Studio {
         if let Some(photo) = self.visible_photo() {
             photo.paint(ui, r);
         }
-        self.paint_eyes(ui, r);
+        if let Some(pose) = *eyes {
+            self.paint_eyes(ui, r, pose);
+        }
         let frame = self.current_frame();
         let Some(pose) = self
             .timeline
@@ -728,6 +752,11 @@ impl Studio {
             self.position = 0.;
             self.track.reset();
         }
+        if self.settings.eyes.is_some() && w < 590. {
+            label(ui, 446., y + 80., 13., WHITE, &clock(self.position));
+            label(ui, 446., y + 97., 13., MUTED, &clock(duration));
+            return;
+        }
         label(
             ui,
             w - 150.,
@@ -827,8 +856,10 @@ impl eframe::App for Studio {
         self.layer_bar(ui, rect(24., 80., left, 38.));
         let offset = 44.;
         let bar = rect(24., 80. + offset, left, 44.);
+        let original = self.current_eyes();
+        let mut eyes = original;
         if self.layer == Layer::Eyes
-            && let Some(eyes) = &mut self.settings.eyes
+            && let Some(eyes) = eyes.as_mut()
         {
             handles::toolbar(
                 ui,
@@ -854,7 +885,14 @@ impl eframe::App for Studio {
         self.preview(
             ui,
             rect(24., 134. + offset, left, h - 334. - offset - extra),
+            &mut eyes,
         );
+        if let Some(pose) = eyes
+            && eyes != original
+        {
+            self.stop();
+            self.store_eye_transform(pose);
+        }
         let holding = ui.input(|i| i.pointer.primary_down()) || ui.ctx().text_edit_focused();
         self.history.frame(before, &self.snapshot(), holding);
         let status = if self.status.is_empty() {

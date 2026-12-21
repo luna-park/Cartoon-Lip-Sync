@@ -1,4 +1,5 @@
 use super::*;
+use crate::eyes::{Expression, EyePose};
 use crate::studio::edits::Edit;
 use crate::{placement::Placement, studio::project::POSES};
 use egui::{Key, StrokeKind};
@@ -14,6 +15,7 @@ const GOLD: C = C::from_rgb(255, 199, 92);
 #[derive(Default)]
 pub(super) struct Track {
     pub open: bool,
+    eyes: bool,
     start: f64,
     span: f64,
     selected: Option<Range<usize>>,
@@ -21,7 +23,19 @@ pub(super) struct Track {
     drag: Option<Drag>,
     icons: std::collections::HashMap<(Pose, Style, bool), egui::TextureHandle>,
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Cell {
+    Mouth(Option<Pose>),
+    Eyes(Option<usize>),
+}
+
+#[derive(Clone, Copy)]
+enum Change {
+    Mouth(Edit),
+    Eyes(Option<(EyePose, usize)>),
+}
 enum Tool {
+    Eyes(Expression),
     Pose(Pose),
     Hide,
     Delete,
@@ -29,14 +43,27 @@ enum Tool {
 }
 enum Drag {
     Select(usize),
+    Move {
+        range: Range<usize>,
+        grab: usize,
+        expression: EyePose,
+        base: Edits,
+    },
     Edge {
         boundary: usize,
-        left: Edit,
-        right: Edit,
+        left: Change,
+        right: Change,
         base: Edits,
     },
 }
 impl Track {
+    pub(super) fn close_eyes(&mut self) {
+        if self.eyes {
+            self.eyes = false;
+            self.open = false;
+            self.reset();
+        }
+    }
     pub fn reset(&mut self) {
         self.start = 0.;
         self.span = 0.;
@@ -106,14 +133,21 @@ impl Track {
             .id()
     }
 }
-fn draw_icon(p: &egui::Painter, id: egui::TextureId, r: Rect) {
-    let w = r.width().min(r.height() * 1.76);
+const EYE_TILE: C = C::from_rgb(212, 204, 251);
+fn tile_image(p: &egui::Painter, id: egui::TextureId, r: Rect, aspect: f32) {
+    let w = r.width().min(r.height() * aspect);
     p.image(
         id,
-        Rect::from_center_size(r.center(), vec2(w, w / 1.76)),
+        Rect::from_center_size(r.center(), vec2(w, w / aspect)),
         Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
         C::WHITE,
     );
+}
+fn eye_image(p: &egui::Painter, id: egui::TextureId, r: Rect) {
+    tile_image(p, id, r, 90. / 35.);
+}
+fn draw_icon(p: &egui::Painter, id: egui::TextureId, r: Rect) {
+    tile_image(p, id, r, 1.76);
 }
 
 impl Studio {
@@ -159,17 +193,37 @@ impl Studio {
         self.track.reveal(next, n);
         ui.ctx().request_repaint();
     }
-    fn samples(&self) -> usize {
+    pub(super) fn samples(&self) -> usize {
         self.clip.as_ref().map_or(0, |c| c.stereo.len() / 2)
     }
+    fn cell(&self, i: usize) -> Cell {
+        if self.track.eyes {
+            Cell::Eyes(self.edits.eye_index(i, self.settings.fps, self.samples()))
+        } else {
+            Cell::Mouth(self.timeline[i])
+        }
+    }
+    fn has_changes(&self) -> bool {
+        if self.track.eyes {
+            self.edits.has_eyes()
+        } else {
+            self.edits.has_mouth_edits()
+        }
+    }
     fn manual(&self, i: usize) -> bool {
+        if self.track.eyes {
+            return self.eye_override(i).is_some();
+        }
         self.edits
             .at(i, self.settings.fps, self.samples())
             .is_some()
     }
     fn segment(&self, frame: usize) -> Range<usize> {
-        let pose = self.timeline[frame];
-        let same = |i: usize| self.timeline[i] == pose;
+        let pose = self.cell(frame);
+        if pose == Cell::Eyes(None) {
+            return frame..frame + 1;
+        }
+        let same = |i: usize| self.cell(i) == pose;
         let mut lo = frame;
         let mut hi = frame + 1;
         while lo > 0 && same(lo - 1) {
@@ -180,20 +234,30 @@ impl Studio {
         }
         lo..hi
     }
-    fn edge_value(&self, frame: usize) -> Edit {
+    fn edge_value(&self, frame: usize) -> Change {
+        if self.track.eyes {
+            return Change::Eyes(self.eye_override(frame).map(|pose| (pose, frame)));
+        }
         // Preserve the difference between a gap and an explicitly hidden or closed pose.
-        self.edits
-            .at(frame, self.settings.fps, self.samples())
-            .unwrap_or_else(|| match self.timeline[frame] {
-                None | Some(Pose::Rest) => Edit::Gap,
-                pose => Edit::Fixed(pose),
-            })
+        Change::Mouth(
+            self.edits
+                .at(frame, self.settings.fps, self.samples())
+                .unwrap_or_else(|| match self.timeline[frame] {
+                    None | Some(Pose::Rest) => Edit::Gap,
+                    pose => Edit::Fixed(pose),
+                }),
+        )
     }
     fn edit_frames(&mut self, range: Range<usize>, pose: Option<Edit>) {
         self.stop();
         let samples = self.samples();
         self.edits.set(range, self.settings.fps, samples, pose);
         self.refresh_timeline(self.settings, true);
+    }
+    fn set_eyes(&mut self, range: Range<usize>, value: Option<EyePose>) {
+        self.stop();
+        self.edits
+            .set_eye(range, self.settings.fps, self.samples(), value);
     }
     fn lane_input(&mut self, ui: &mut Ui, lane: Rect, scale: f32) {
         let n = self.timeline.len();
@@ -203,17 +267,30 @@ impl Studio {
         let edge = |x: f32| {
             let t = offset(x);
             let k = t.round() as usize;
-            (k > 0 && k < n && (t - k as f32).abs() * scale <= 4.0_f32.min(scale * 0.32))
-                .then_some(k)
+            (k <= n && (t - k as f32).abs() * scale <= 4.0_f32.min(scale * 0.32)).then_some(k)
         };
         let response = ui.interact(lane, ui.id().with("pose-lane"), Sense::click_and_drag());
-        let boundary = |x: f32| edge(x).filter(|&k| self.timeline[k - 1] != self.timeline[k]);
+        let boundary = |x: f32| {
+            edge(x).filter(|&k| {
+                if k == 0 || k == n {
+                    self.track.eyes && self.manual(k.min(n - 1))
+                } else {
+                    self.cell(k - 1) != self.cell(k)
+                }
+            })
+        };
         if response
             .hover_pos()
             .and_then(|pos| boundary(pos.x))
             .is_some()
         {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        } else if self.track.eyes
+            && response
+                .hover_pos()
+                .is_some_and(|p| self.manual(frame(p.x)))
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
         let origin = ui.input(|i| i.pointer.press_origin());
         let handle = origin.and_then(|pos| boundary(pos.x));
@@ -235,8 +312,27 @@ impl Studio {
                 {
                     Drag::Edge {
                         boundary: k,
-                        left: self.edge_value(k - 1),
-                        right: self.edge_value(k),
+                        left: if k == 0 {
+                            Change::Eyes(None)
+                        } else {
+                            self.edge_value(k - 1)
+                        },
+                        right: if k == n {
+                            Change::Eyes(None)
+                        } else {
+                            self.edge_value(k)
+                        },
+                        base: self.edits.clone(),
+                    }
+                } else if self.track.eyes
+                    && let Some(expression) = self.eye_override(frame(pt.x))
+                    && !ui.input(|i| i.modifiers.shift)
+                {
+                    let grab = frame(pt.x);
+                    Drag::Move {
+                        range: self.segment(grab),
+                        grab,
+                        expression,
                         base: self.edits.clone(),
                     }
                 } else {
@@ -248,6 +344,24 @@ impl Studio {
             if let Some(pt) = response.interact_pointer_pos() {
                 let at = frame(pt.x);
                 match &drag {
+                    Drag::Move {
+                        range,
+                        grab,
+                        expression,
+                        base,
+                    } => {
+                        let start = at.saturating_sub(grab - range.start).min(n - range.len());
+                        let target = start..start + range.len();
+                        self.edits = base.clone();
+                        if target != *range {
+                            self.set_eyes(range.clone(), None);
+                            self.set_eyes(target.clone(), Some(*expression));
+                        }
+                        self.track.selected = Some(target);
+                        self.track.anchor = Some(start);
+                        self.seek_frame(start);
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                    }
                     Drag::Select(a) => {
                         self.track.anchor = Some(*a);
                         self.track.selected = Some((*a).min(at)..(*a).max(at) + 1);
@@ -265,10 +379,20 @@ impl Studio {
                         // Repaint from the original seam on every move, even after
                         // crossing whole blocks. Dragging back restores their contents.
                         self.edits = base.clone();
-                        self.edit_frames(
-                            k.min(target)..k.max(target),
-                            Some(if target > k { *left } else { *right }),
-                        );
+                        let range = k.min(target)..k.max(target);
+                        match if target > k { *left } else { *right } {
+                            Change::Mouth(edit) => self.edit_frames(range, Some(edit)),
+                            Change::Eyes(None) => self.set_eyes(range, None),
+                            Change::Eyes(Some((pose, source))) if !range.is_empty() => {
+                                // Grow the source block without merging adjacent identical inserts.
+                                let original = self.segment(source);
+                                self.set_eyes(
+                                    original.start.min(range.start)..original.end.max(range.end),
+                                    Some(pose),
+                                );
+                            }
+                            Change::Eyes(_) => {}
+                        }
                         self.track.selected = None;
                         self.track.anchor = None;
                         self.seek_frame(if target > k { target - 1 } else { target });
@@ -290,15 +414,30 @@ impl Studio {
         let end = ((self.track.start + self.track.span).ceil() as usize).min(self.timeline.len());
         let mut i = start as usize;
         while i < end {
-            let pose = self.timeline[i];
+            let pose = self.cell(i);
             let mut j = i + 1;
-            while j < end && self.timeline[j] == pose {
+            while j < end && self.cell(j) == pose {
                 j += 1;
             }
             let r = rect(x(i), lane.top(), (x(j) - x(i) - 1.).max(0.6), lane.height());
-            p.rect_filled(r, 4, if pose.is_some() { TILE } else { BUTTON });
+            p.rect_filled(
+                r,
+                4,
+                match pose {
+                    Cell::Mouth(None) => BUTTON,
+                    Cell::Mouth(_) => TILE,
+                    Cell::Eyes(None) => C::from_rgb(157, 157, 184),
+                    Cell::Eyes(Some(_)) => EYE_TILE,
+                },
+            );
             if r.width() > 10. {
-                if let Some(pose) = pose {
+                if let Cell::Eyes(_) = pose {
+                    let expr = self
+                        .eye_override(i)
+                        .map_or(self.settings.eyes.unwrap().expression, |p| p.expression);
+                    let id = self.eye_icon(ui, expr);
+                    eye_image(&p, id, r.shrink(2.));
+                } else if let Cell::Mouth(Some(pose)) = pose {
                     let id = self
                         .track
                         .icon(ui.ctx(), style, pose, self.settings.procedural);
@@ -313,7 +452,7 @@ impl Studio {
                     );
                 }
             }
-            if !self.edits.is_empty() {
+            if self.has_changes() {
                 for k in i..j {
                     if self.manual(k) {
                         p.rect_filled(rect(x(k), r.bottom() - 5., scale.max(1.), 5.), 0, GOLD);
@@ -334,14 +473,21 @@ impl Studio {
         }
     }
 
-    fn palette(&mut self, ui: &mut Ui, area: Rect, active: bool) {
-        let n = self.timeline.len();
-        let current = self.current_frame();
-        let mut range = self.track.selected.clone().unwrap_or(current..current + 1);
-        let style = self.settings.style;
-        let width = area.width() / POSES.len() as f32;
+    fn eye_palette(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        lane: Rect,
+        active: bool,
+        range: &mut Range<usize>,
+    ) -> Option<Tool> {
+        let width = area.width() / Expression::ALL.len() as f32;
+        let base = self.settings.eyes.unwrap().expression;
+        let current = self
+            .eye_override(self.current_frame())
+            .map_or(base, |p| p.expression);
         let mut command = None;
-        for (i, &pose) in POSES.iter().enumerate() {
+        for (i, expr) in Expression::ALL.into_iter().enumerate() {
             let slot = rect(
                 area.left() + i as f32 * width,
                 area.top(),
@@ -349,52 +495,149 @@ impl Studio {
                 area.height(),
             );
             let response = ui
-                .interact(slot, ui.id().with(("pose", i)), Sense::click())
-                .on_hover_text(format!(
-                    "{} · Apply to the selection or current frame",
-                    NAMES[i]
-                ));
-            let color = if response.hovered() {
-                WHITE
-            } else if self.timeline[current] == Some(pose) {
-                MINT
-            } else {
-                TILE
-            };
-            ui.painter().rect_filled(slot, 5, color);
-            let id = self
-                .track
-                .icon(ui.ctx(), style, pose, self.settings.procedural);
-            draw_icon(
-                ui.painter(),
-                id,
-                rect(slot.left(), slot.top(), slot.width(), slot.height() - 14.),
+                .interact(slot, ui.id().with(("eye-pose", i)), Sense::click_and_drag())
+                .on_hover_text(format!("{expr:?} · Click to apply or drag to the track"));
+            let id = self.eye_icon(ui, expr);
+            ui.painter().rect_filled(
+                slot,
+                5,
+                if response.hovered() {
+                    WHITE
+                } else if current == expr {
+                    MINT
+                } else {
+                    EYE_TILE
+                },
             );
-            ui.painter().text(
-                pos2(slot.center().x, slot.bottom() - 8.),
-                Align2::CENTER_CENTER,
-                NAMES[i],
-                FontId::proportional(11.),
-                BG,
-            );
-            if active && response.clicked() {
-                command = Some(Tool::Pose(pose));
+            eye_image(ui.painter(), id, slot.shrink(2.));
+            if expr == base {
+                ui.painter().rect_filled(
+                    rect(slot.center().x - 9., slot.bottom() - 5., 18., 3.),
+                    1,
+                    BG,
+                );
+            }
+            if !active {
+                continue;
+            }
+            if response.clicked() {
+                command = Some(Tool::Eyes(expr));
+            }
+            if (response.dragged() || response.drag_stopped())
+                && let Some(pt) = ui.input(|i| i.pointer.interact_pos())
+            {
+                let scale = lane.width() / self.track.span as f32;
+                if lane.contains(pt) {
+                    let at = ((pt.x - lane.left()) / scale + self.track.start as f32) as usize;
+                    let first = at.min(self.timeline.len() - 1);
+                    let target = if range.contains(&first) {
+                        range.clone()
+                    } else {
+                        first..first + 1
+                    };
+                    let r = rect(
+                        lane.left() + (target.start as f32 - self.track.start as f32) * scale,
+                        lane.top(),
+                        scale * target.len() as f32,
+                        lane.height(),
+                    );
+                    ui.painter().with_clip_rect(lane).rect_stroke(
+                        r,
+                        3,
+                        Stroke::new(3., MINT),
+                        StrokeKind::Inside,
+                    );
+                    if response.drag_stopped() {
+                        *range = target;
+                        self.track.selected = Some(range.clone());
+                        self.track.anchor = Some(first);
+                        command = Some(Tool::Eyes(expr));
+                    }
+                }
+                if response.dragged() {
+                    let r = Rect::from_center_size(pt - vec2(0., 27.), vec2(70., 32.));
+                    ui.painter().rect_filled(r, 5, EYE_TILE);
+                    eye_image(ui.painter(), id, r);
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                }
             }
         }
+        command
+    }
+    fn palette(&mut self, ui: &mut Ui, area: Rect, lane: Rect, active: bool) {
+        let n = self.timeline.len();
+        let current = self.current_frame();
+        let mut range = self.track.selected.clone().unwrap_or(current..current + 1);
+        let style = self.settings.style;
+        let width = area.width() / POSES.len() as f32;
+        let mut command = None;
         let y = area.bottom() + 5.;
         let x = area.left();
-        if button(ui, rect(x, y, 78., 28.), "Close lips", false, active) {
-            command = Some(Tool::Pose(Pose::Closed));
-        }
-        if button(ui, rect(x + 83., y, 75., 28.), "Hide", false, active) {
-            command = Some(Tool::Hide);
+        if self.track.eyes {
+            command = self.eye_palette(ui, area, lane, active, &mut range);
+            label(
+                ui,
+                x,
+                y + 14.,
+                13.,
+                MUTED,
+                &format!("Base: {:?}", self.settings.eyes.unwrap().expression),
+            );
+        } else {
+            for (i, &pose) in POSES.iter().enumerate() {
+                let slot = rect(
+                    area.left() + i as f32 * width,
+                    area.top(),
+                    width - 2.,
+                    area.height(),
+                );
+                let response = ui
+                    .interact(slot, ui.id().with(("pose", i)), Sense::click())
+                    .on_hover_text(format!(
+                        "{} · Apply to the selection or current frame",
+                        NAMES[i]
+                    ));
+                let color = if response.hovered() {
+                    WHITE
+                } else if self.timeline[current] == Some(pose) {
+                    MINT
+                } else {
+                    TILE
+                };
+                ui.painter().rect_filled(slot, 5, color);
+                let id = self
+                    .track
+                    .icon(ui.ctx(), style, pose, self.settings.procedural);
+                draw_icon(
+                    ui.painter(),
+                    id,
+                    rect(slot.left(), slot.top(), slot.width(), slot.height() - 14.),
+                );
+                ui.painter().text(
+                    pos2(slot.center().x, slot.bottom() - 8.),
+                    Align2::CENTER_CENTER,
+                    NAMES[i],
+                    FontId::proportional(11.),
+                    BG,
+                );
+                if active && response.clicked() {
+                    command = Some(Tool::Pose(pose));
+                }
+            }
+
+            if button(ui, rect(x, y, 78., 28.), "Close lips", false, active) {
+                command = Some(Tool::Pose(Pose::Closed));
+            }
+            if button(ui, rect(x + 83., y, 75., 28.), "Hide", false, active) {
+                command = Some(Tool::Hide);
+            }
         }
         if button(
             ui,
             rect(x + 163., y, 64., 28.),
             "Revert",
             false,
-            active && !self.edits.is_empty(),
+            active && self.has_changes(),
         ) {
             command = Some(Tool::Auto);
         }
@@ -403,10 +646,14 @@ impl Studio {
             rect(x + 232., y, 90., 28.),
             "Revert all",
             false,
-            active && !self.edits.is_empty(),
+            active && self.has_changes(),
         ) {
             self.track.clear_selection();
-            self.edit_frames(0..n, None);
+            if self.track.eyes {
+                self.set_eyes(0..n, None);
+            } else {
+                self.edit_frames(0..n, None);
+            }
             ui.ctx().request_repaint();
         }
         let delete_key = active
@@ -430,15 +677,23 @@ impl Studio {
         if let Some(value) = command {
             self.seek_frame(range.start);
             self.track.reveal(range.start, n);
-            self.edit_frames(
-                range.clone(),
-                match value {
-                    Tool::Pose(p) => Some(Edit::Fixed(Some(p))),
-                    Tool::Hide => Some(Edit::Fixed(None)),
-                    Tool::Delete => Some(Edit::Gap),
-                    Tool::Auto => None,
-                },
-            );
+            match value {
+                Tool::Eyes(expression) => {
+                    let mut pose = EyePose::from(self.settings.eyes.unwrap());
+                    if let Some(existing) = self.eye_override(range.start)
+                        && self.segment(range.start).end >= range.end
+                    {
+                        pose = existing;
+                    }
+                    pose.expression = expression;
+                    self.set_eyes(range.clone(), Some(pose));
+                }
+                Tool::Delete | Tool::Auto if self.track.eyes => self.set_eyes(range.clone(), None),
+                Tool::Pose(p) => self.edit_frames(range.clone(), Some(Edit::Fixed(Some(p)))),
+                Tool::Hide => self.edit_frames(range.clone(), Some(Edit::Fixed(None))),
+                Tool::Delete => self.edit_frames(range.clone(), Some(Edit::Gap)),
+                Tool::Auto => self.edit_frames(range.clone(), None),
+            }
             ui.ctx().request_repaint();
         }
         let info = if range.len() == 1 {
@@ -476,6 +731,9 @@ impl Studio {
     }
 
     pub(super) fn draw_track(&mut self, ui: &mut Ui, w: f32, y: f32, active: bool, duration: f64) {
+        if self.settings.eyes.is_none() {
+            self.track.close_eyes();
+        }
         let n = self.timeline.len();
         let open = self.track.open && n > 0;
         let extra = if open { EXTRA } else { 0. };
@@ -501,7 +759,7 @@ impl Studio {
             // Pan a zoomed track while the dragged edge is held outside the lane.
             if active
                 && ui.is_enabled()
-                && matches!(self.track.drag, Some(Drag::Edge { .. }))
+                && matches!(self.track.drag, Some(Drag::Edge { .. } | Drag::Move { .. }))
                 && let Some((pt, dt)) =
                     ui.input(|i| i.pointer.interact_pos().map(|p| (p, i.stable_dt.min(0.05))))
             {
@@ -626,7 +884,12 @@ impl Studio {
         }
         if open {
             self.draw_lane(ui, lane, scale);
-            self.palette(ui, rect(44., lane.bottom() + 6., wave.width(), 44.), active);
+            self.palette(
+                ui,
+                rect(44., lane.bottom() + 6., wave.width(), 44.),
+                lane,
+                active,
+            );
         }
         if pos >= start && pos <= start + span + 0.001 {
             let x = wave.left() + (pos - start) as f32 * scale;
@@ -638,19 +901,38 @@ impl Studio {
                 Stroke::new(2., WHITE),
             );
         }
-        if button(
+        let mouth = button(
             ui,
             rect(276., y + 72., 88., 34.),
             "Visemes",
-            open,
+            open && !self.track.eyes,
             active && n > 0,
-        ) {
-            self.track.open = !open;
-            self.track.reset();
-            if !open {
-                self.track.span = total.min((wave.width() / 15.).floor() as f64);
-                self.track.reveal(self.current_frame(), n);
-                self.status = "Drag an edge to overwrite blocks. Delete clears the selection or current block.".into();
+        );
+        let eyes = self.settings.eyes.is_some()
+            && button(
+                ui,
+                rect(372., y + 72., 62., 34.),
+                "Eyes",
+                open && self.track.eyes,
+                active && n > 0,
+            );
+        if mouth || eyes {
+            self.track.open = !open || eyes != self.track.eyes;
+            self.track.eyes = eyes;
+            if eyes && self.track.open && self.settings.eyes.is_some_and(|e| e.visible) {
+                self.select_layer(Layer::Eyes);
+            }
+            self.track.clear_selection();
+            if self.track.open {
+                if !open {
+                    self.track.span = total.min((wave.width() / 15.).floor() as f64);
+                    self.track.reveal(self.current_frame(), n);
+                }
+                self.status = if eyes {
+                    "Drag eyes onto the track. Move a block or drag its edges. Shift-drag to select."
+                } else {
+                    "Drag an edge to overwrite blocks. Delete clears the selection or current block."
+                }.into();
                 self.error = false;
             }
             ui.ctx().request_repaint();
@@ -717,6 +999,110 @@ mod tests {
     }
 
     #[test]
+    fn eye_blocks_own_transforms_even_when_adjacent_and_identical() {
+        let ctx = egui::Context::default();
+        let mut app = scene(&ctx);
+        click(&ctx, &mut app, 236., 99.);
+        click(&ctx, &mut app, 400., 665.);
+        let base = app.settings.eyes.unwrap();
+        let point = |i: f32| pos2(x(i), 520.);
+        for frame in [3.5, 4.5] {
+            drag(&ctx, &mut app, pos2(75., 570.), point(frame));
+        }
+        assert_eq!(app.segment(3), 3..4);
+        assert_eq!(app.segment(4), 4..5);
+        let center = pos2(407., 178. + 254. * 0.17);
+        drag(&ctx, &mut app, center, center + vec2(0., 25.4));
+        drag(&ctx, &mut app, pos2(640., 146.), pos2(590., 146.));
+        drag(&ctx, &mut app, pos2(365., 146.), pos2(405., 146.));
+        drag(&ctx, &mut app, pos2(490., 146.), pos2(530., 146.));
+        let changed = app.eye_override(4).unwrap();
+        assert!((changed.placement.y - 27.).abs() < 0.1);
+        assert_eq!(changed.spacing, 75);
+        assert_eq!(changed.placement.scale, 95.);
+        assert_eq!(changed.placement.angle, 10.);
+        assert_eq!(app.eye_override(3), Some(base.into()));
+        assert_eq!(app.settings.eyes, Some(base));
+        drag(&ctx, &mut app, point(5.), point(9.));
+        drag(&ctx, &mut app, point(6.5), point(12.5));
+        assert_eq!(app.segment(12), 10..15);
+        assert_eq!(app.current_eyes(), Some(changed));
+        click(&ctx, &mut app, 740., 146.);
+        assert_eq!(app.eye_override(12), Some(base.into()));
+        key(&ctx, &mut app, Key::Z, egui::Modifiers::COMMAND);
+        assert_eq!(app.eye_override(12), Some(changed));
+        click(&ctx, &mut app, x(1.5), 520.);
+        drag(&ctx, &mut app, pos2(640., 146.), pos2(680., 146.));
+        assert_eq!(app.settings.eyes.unwrap().spacing, 120);
+        assert_eq!(app.eye_override(3), Some(base.into()));
+        assert_eq!(app.eye_override(12), Some(changed));
+    }
+
+    #[test]
+    fn eye_track_drag_resize_move_and_restore() {
+        let ctx = egui::Context::default();
+        let mut app = scene(&ctx);
+        let mouth = app.timeline.clone();
+        let point = |i: f32| pos2(x(i), 520.);
+        click(&ctx, &mut app, 236., 99.);
+        click(&ctx, &mut app, 400., 665.);
+        assert!(app.track.open && app.track.eyes);
+        let angry = Some(Expression::Angry);
+        drag(&ctx, &mut app, pos2(255., 570.), point(4.5));
+        assert_eq!(app.eye_override(4).map(|p| p.expression), angry);
+        assert_eq!(app.eye_override(5).map(|p| p.expression), None);
+        assert_eq!(app.eye_preview.as_ref().unwrap().0, Expression::Angry);
+        drag(&ctx, &mut app, point(5.), point(9.));
+        assert_eq!(app.segment(5), 4..9);
+        drag(&ctx, &mut app, point(4.), point(3.));
+        assert_eq!(app.segment(5), 3..9);
+        drag(&ctx, &mut app, point(5.5), point(14.5));
+        assert_eq!(app.segment(14), 12..18);
+        assert_eq!(app.eye_override(5).map(|p| p.expression), None);
+        key(&ctx, &mut app, Key::Z, egui::Modifiers::COMMAND);
+        assert_eq!(app.segment(5), 3..9);
+        key(&ctx, &mut app, Key::Y, egui::Modifiers::COMMAND);
+        assert_eq!(app.segment(14), 12..18);
+        drag(&ctx, &mut app, point(2.5), point(6.5));
+        click(&ctx, &mut app, 75., 570.);
+        assert_eq!(
+            app.eye_override(4).map(|p| p.expression),
+            Some(Expression::Friendly)
+        );
+        click(&ctx, &mut app, 575., 99.);
+        click(&ctx, &mut app, 690., 242.);
+        assert_eq!(
+            app.settings.eyes.unwrap().expression,
+            Expression::Unimpressed
+        );
+        assert_eq!(
+            app.eye_override(4).map(|p| p.expression),
+            Some(Expression::Friendly)
+        );
+        assert_eq!(app.eye_override(14).map(|p| p.expression), angry);
+        click(&ctx, &mut app, 320., 665.);
+        assert!(app.track.open && !app.track.eyes);
+        assert_eq!(app.timeline, mouth);
+        click(&ctx, &mut app, 400., 665.);
+        click(&ctx, &mut app, x(14.5), 520.);
+        key(&ctx, &mut app, Key::Delete, egui::Modifiers::NONE);
+        assert_eq!(app.eye_override(14).map(|p| p.expression), None);
+        assert_eq!(app.eye_preview.as_ref().unwrap().0, Expression::Unimpressed);
+        assert_eq!(
+            app.eye_override(4).map(|p| p.expression),
+            Some(Expression::Friendly)
+        );
+        click(&ctx, &mut app, 754., 99.);
+        assert!(app.settings.eyes.is_none() && !app.edits.has_eyes() && !app.track.open);
+        key(&ctx, &mut app, Key::Z, egui::Modifiers::COMMAND);
+        assert_eq!(
+            app.eye_override(4).map(|p| p.expression),
+            Some(Expression::Friendly)
+        );
+        assert_eq!(app.timeline, mouth);
+    }
+
+    #[test]
     fn drag_across_blocks_and_back_is_one_edit() {
         let ctx = egui::Context::default();
         let mut app = blocks(&ctx);
@@ -775,7 +1161,7 @@ mod tests {
         assert!(app.manual(7));
         assert_eq!(app.timeline[7], Some(Pose::Rest));
         click(&ctx, &mut app, 240., 610.);
-        assert!(app.edits.is_empty());
+        assert!(!app.edits.has_mouth_edits());
         assert_eq!(app.timeline, app.automatic);
     }
 
@@ -875,7 +1261,7 @@ mod tests {
         assert!(app.timeline[5].is_none());
         assert!(app.manual(5));
         click(&ctx, &mut app, 240., 610.);
-        assert!(app.edits.is_empty());
+        assert!(!app.edits.has_mouth_edits());
         assert!(app.saved.same_content(&app.snapshot()));
         click(&ctx, &mut app, 213., 565.);
         let tmp = tempfile::tempdir()?;
@@ -891,7 +1277,7 @@ mod tests {
         assert!(fresh.timeline[4].is_none() && fresh.timeline[15].is_none());
         click(&ctx, &mut fresh, 320., 665.);
         click(&ctx, &mut fresh, 315., 610.);
-        assert!(fresh.edits.is_empty());
+        assert!(!fresh.edits.has_mouth_edits());
         assert!(fresh.timeline.iter().all(Option::is_none));
         Ok(())
     }
@@ -920,7 +1306,7 @@ mod tests {
         complete(&mut app, Done::Filtered(Clip::test_clip()));
         assert_eq!(app.timeline[2], Some(Pose::Open));
         complete(&mut app, Done::Loaded(Clip::test_clip()));
-        assert!(app.edits.is_empty());
+        assert!(!app.edits.has_mouth_edits());
         key(&ctx, &mut app, Key::Z, egui::Modifiers::COMMAND);
         assert_eq!(app.timeline[1], Some(Pose::Open));
     }

@@ -1,4 +1,4 @@
-//! Static paired eyes. The origin is midway between the two eye centres.
+//! Paired eyes and eyebrows. The origin is midway between the two eye centres.
 use crate::placement::Placement;
 use serde::{Deserialize, Serialize};
 use tiny_skia::{FillRule, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
@@ -43,6 +43,23 @@ pub struct Eyes {
     pub spacing: u8,
     pub placement: Placement,
     pub visible: bool,
+}
+/// A timed override inherits visibility from the layer, but owns its transform.
+#[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EyePose {
+    pub expression: Expression,
+    pub spacing: u8,
+    pub placement: Placement,
+}
+
+impl From<Eyes> for EyePose {
+    fn from(eyes: Eyes) -> Self {
+        Self {
+            expression: eyes.expression,
+            spacing: eyes.spacing,
+            placement: eyes.placement,
+        }
+    }
 }
 pub const MIN_SPACING: u8 = 65;
 pub const MAX_SPACING: u8 = 160;
