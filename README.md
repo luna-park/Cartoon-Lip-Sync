@@ -6,7 +6,7 @@
 
 <p align="center">
   Turn a voice recording into a talking character on Windows.<br>
-  <a href="https://github.com/luna-park/Cartoon-Lip-Sync/releases/tag/v0.10.1">Download v0.10.1 for Windows x64</a> · <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
+  <a href="https://github.com/luna-park/Cartoon-Lip-Sync/releases/tag/v0.10.2">Download v0.10.2 for Windows x64</a> · <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
 </p>
 
 <p align="center">
@@ -16,9 +16,9 @@
 
 Cartoon Lip Sync picks mouth shapes from audio and lets you adjust the timing frame by frame. Choose one of four mouth styles and time changes in expression on a separate [eye track](#eyes-and-eyebrows). Zoom in to position the eyes and mouth on a photo, then preview the animation with sound. Processing runs locally. No account, transcript or language selection is required.
 
-Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releases/download/v0.10.1/CartoonLipSync-0.10.1-win64.zip), extract the whole folder, then run `CartoonLipSync.exe`. No installation or first-run download is required. The interface is in English. A [Russian guide](README.ru.md) is also available.
+Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releases/download/v0.10.2/CartoonLipSync-0.10.2-win64.zip), extract the whole folder, then run `CartoonLipSync.exe`. No installation or first-run download is required. The interface is in English. A [Russian guide](README.ru.md) is also available.
 
-**New in 0.10.1** · [The editor remembers the last export name for each project.](#export)
+**New in 0.10.2** · [The editor retries briefly locked files on Windows and shows the export result.](#export)
 
 ## Make your first clip
 
