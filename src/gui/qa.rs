@@ -602,17 +602,26 @@ fn mouth_bend_follows_history_and_project_without_moving_the_eyes() -> Result<()
 fn replace_selected_video() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("ролик.mp4");
-    fs::write(&path, b"previous")?;
     let mut app = Studio::default();
     app.settings.format = Format::Mp4;
     app.settings.width = 160;
     app.settings.height = 90;
     app.settings.fps = 10;
     let clip = Arc::new(Clip::test_clip());
+    clip.export(&path, app.settings, None, &Edits::default())?;
+    let previous = fs::read(&path)?;
+    // A previous interrupted export may have left its staging directory behind.
+    let stale = dir
+        .path()
+        .join(format!(".cartoon-export-{}", std::process::id()));
+    fs::create_dir(&stale)?;
+    app.settings.color = [239, 0, 20];
     app.export_selection(clip.clone(), path.clone());
     let done = app.job.take().unwrap().recv()??;
     assert!(matches!(done, Done::Saved(out, _) if out == path));
     let video = fs::read(&path)?;
+    assert!(stale.is_dir());
+    assert_ne!(previous, video);
     assert_eq!(&video[4..8], b"ftyp");
     app.settings.procedural = true;
     app.export_selection(clip, path.clone());
@@ -641,5 +650,55 @@ fn replace_only_the_file_selected_in_the_dialog() -> Result<()> {
     app.export_selection(clip, dir.path().to_owned());
     assert!(app.job.take().unwrap().recv()?.is_err());
     assert_eq!(fs::read(path)?, dat);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn locked_export_reports_the_destination_and_preserves_original() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("locked.dat");
+    fs::write(&path, b"previous")?;
+    let _lock = fs::File::options().read(true).share_mode(1).open(&path)?;
+    let mut app = Studio::default();
+    app.settings.format = Format::Dat;
+    app.export_selection(Arc::new(Clip::test_clip()), path.clone());
+    let ctx = Context::default();
+    let start = std::time::Instant::now();
+    while app.job.is_some() {
+        anyhow::ensure!(start.elapsed() < Duration::from_secs(10), "export timeout");
+        app.tick(&ctx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(app.error);
+    assert_eq!(fs::read(&path)?, b"previous");
+    assert_eq!(app.export_notice.as_ref(), Some(&app.status));
+    assert!(app.status.contains("locked.dat"), "{}", app.status);
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut output = ctx.run_ui(RawInput::default(), |ui| app.ui(ui, &mut frame));
+    output.textures_delta.clear();
+    assert!(ctx.memory(|m| m.top_modal_layer().is_some()));
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn export_retries_a_brief_windows_lock() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("brief.dat");
+    fs::write(&path, b"previous")?;
+    let lock = fs::File::options().read(true).share_mode(1).open(&path)?;
+    let mut app = Studio::default();
+    app.settings.format = Format::Dat;
+    app.export_selection(Arc::new(Clip::test_clip()), path.clone());
+    std::thread::sleep(Duration::from_millis(200));
+    drop(lock);
+    app.job
+        .take()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(5))??;
+    assert!(fs::read(path)?.starts_with(b"MohoSwitch1"));
     Ok(())
 }

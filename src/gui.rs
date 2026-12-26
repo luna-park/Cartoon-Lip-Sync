@@ -136,6 +136,8 @@ struct Studio {
     eye_preview: Option<(crate::eyes::Expression, u8, egui::TextureHandle)>,
     clip: Option<Arc<Clip>>,
     job: Option<mpsc::Receiver<Result<Done>>>,
+    export_target: Option<PathBuf>,
+    export_notice: Option<String>,
     status: String,
     error: bool,
     filter: bool,
@@ -216,18 +218,51 @@ impl Studio {
     fn export_selection(&mut self, clip: Arc<Clip>, path: PathBuf) {
         let (s, background) = self.export_snapshot();
         let edits = self.edits.clone();
+        // A suffix added here changes the path approved in the dialog.
+        let add_extension = s.format != Format::Png && path.extension().is_none();
+        let path = if add_extension {
+            path.with_extension(s.extension())
+        } else {
+            path
+        };
+        self.export_target = Some(path.clone());
         self.start("Exporting…", move || {
-            // An extension added here changes the path approved in the dialog.
-            let path = if s.format != Format::Png && path.extension().is_none() {
-                let target = path.with_extension(s.extension());
-                clip.export(&target, s, background.as_ref(), &edits)?;
-                target
+            if add_extension {
+                clip.export(&path, s, background.as_ref(), &edits)?;
             } else {
                 clip.export_selected(&path, s, background.as_ref(), &edits)?;
-                path
-            };
+            }
             Ok(Done::Saved(path, s.format))
         });
+    }
+    fn export_dialog(&mut self, ui: &mut Ui) {
+        let Some(message) = &self.export_notice else {
+            return;
+        };
+        let response = egui::Modal::new(egui::Id::new("export-result")).show(ui.ctx(), |ui| {
+            ui.set_width(440.);
+            ui.heading(if self.error {
+                "Export failed"
+            } else {
+                "Export complete"
+            });
+            egui::ScrollArea::vertical()
+                .max_height(280.)
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(message).wrap().selectable(true));
+                });
+            ui.horizontal(|ui| {
+                if ui.button("Copy details").clicked() {
+                    ui.ctx().copy_text(message.clone());
+                }
+                ui.button("OK").clicked()
+            })
+            .inner
+        });
+        if response.inner || response.should_close() {
+            self.export_notice = None;
+        }
+        ui.disable();
     }
     fn play(&mut self) -> Result<()> {
         if self.sink.is_some() {
@@ -263,6 +298,7 @@ impl Studio {
                 Ok(r) => r,
             };
             self.job = None;
+            let target = self.export_target.take();
             match result {
                 Ok(Done::CurvesReady) => {
                     let before = self.snapshot();
@@ -318,11 +354,17 @@ impl Studio {
                 }
                 Err(e) => {
                     self.error = true;
-                    self.status = format!("{e:#}");
+                    self.status = match &target {
+                        Some(path) => format!("Could not export to {}\n{e:#}", path.display()),
+                        None => format!("{e:#}"),
+                    };
                     if let Some(c) = &self.clip {
                         self.filter = c.filtered;
                     }
                 }
+            }
+            if target.is_some() {
+                self.export_notice = Some(self.status.clone());
             }
         }
         if let (Some(sink), Some(c)) = (&self.sink, &self.clip) {
@@ -798,6 +840,7 @@ impl eframe::App for Studio {
         );
         label(ui, 66., 28., 23., WHITE, APP_NAME);
         label(ui, 67., 54., 14., MINT, "luna-park discoteque");
+        self.export_dialog(ui);
         self.history_bar(ui, h);
         self.project_bar(ui, w);
         if button(

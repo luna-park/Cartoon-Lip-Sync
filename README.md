@@ -75,7 +75,7 @@ The optional **Speech detection** switch uses Silero VAD to suppress mouth movem
 
 The editor suggests the project name or, before the first save, the audio filename. After a successful export it remembers the chosen name for that project and adjusts the extension when you switch formats. PNG uses the name for its output folder. **Save as…** starts a copy with its own name. The editor stores these preferences locally by project path in `export-names.json` next to `recent.json`.
 
-To replace a video or DAT file in the editor, select the existing file with its extension and confirm in the save dialog. The original stays in place until the new export succeeds. PNG sequences require a new folder. CLI exports require a new destination.
+To replace a video or DAT file in the editor, select the existing file with its extension and confirm in the save dialog. The original stays in place until the new export succeeds. Check the path in "Export complete". If you see "Export failed", use "Copy details" to copy the path and error message. PNG sequences require a new folder. CLI exports require a new destination.
 
 | Format | Output |
 | --- | --- |

@@ -6,7 +6,7 @@ mod vad;
 pub use output::Format;
 pub mod project;
 use crate::{
-    Pose, Stage,
+    Pose,
     art::{self, Style},
     execute, neural,
     picture::Picture,
@@ -359,14 +359,14 @@ impl Clip {
         );
         let parent = out.parent().context("Choose an output file")?;
         fs::create_dir_all(parent)?;
-        let stage = parent.join(format!(".cartoon-export-{}", std::process::id()));
-        fs::create_dir(&stage)?;
-        let stage = Stage(stage);
-        let temp = stage.0.join(format!("clip.{}", s.extension()));
+        let stage = tempfile::Builder::new()
+            .prefix(".cartoon-export-")
+            .tempdir_in(parent)?;
+        let temp = stage.path().join(format!("clip.{}", s.extension()));
         let frames = self.edited_timeline(s, edits);
         if s.format == Format::Dat {
             output::write_dat(std::io::BufWriter::new(fs::File::create(&temp)?), &frames)?;
-            fs::rename(temp, out)?;
+            finish_file(&temp, out)?;
             return Ok(());
         }
         // Static eyes can be baked into the background once.
@@ -425,9 +425,9 @@ impl Clip {
             fs::rename(temp, out)?;
             return Ok(());
         }
-        let sound = stage.0.join("preview.f32");
+        let sound = stage.path().join("preview.f32");
         self.write_pcm(&mut fs::File::create(&sound)?)?;
-        let log = stage.0.join("encoder.log");
+        let log = stage.path().join("encoder.log");
         let mut cmd = crate::ffmpeg()?;
         cmd.args([
             "-nostdin",
@@ -529,8 +529,28 @@ impl Clip {
         drop(pipe);
         ensure!(ff.wait()?.success(), "FFmpeg: {}", fs::read_to_string(log)?);
         written?;
-        fs::rename(temp, out)?;
+        finish_file(&temp, out)?;
         Ok(())
+    }
+}
+
+// Windows thumbnail readers can briefly deny deletion during replacement.
+// Retry only the final rename, keeping both files intact until it succeeds.
+fn finish_file(temp: &Path, out: &Path) -> Result<()> {
+    let mut retries = 10;
+    loop {
+        match fs::rename(temp, out) {
+            Ok(()) => return Ok(()),
+            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                if retries == 0 {
+                    return Err(e)
+                        .context("Close any app using the file and check write permissions.");
+                }
+                retries -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(e) => return Err(e.into()),
+        }
     }
 }
 
