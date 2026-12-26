@@ -702,3 +702,139 @@ fn export_retries_a_brief_windows_lock() -> Result<()> {
     assert!(fs::read(path)?.starts_with(b"MohoSwitch1"));
     Ok(())
 }
+
+pub(super) fn click_label(ctx: &Context, app: &mut Studio, name: &str) {
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut target = None;
+    for _ in 0..4 {
+        let input = RawInput {
+            screen_rect: Some(rect(0., 0., 1130., 760.)),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+        out.textures_delta.clear();
+        for s in &out.shapes {
+            if let egui::Shape::Text(t) = &s.shape
+                && t.galley.text() == name
+            {
+                target = Some(t.pos + t.galley.size() * 0.5);
+            }
+        }
+    }
+    let pos = target.unwrap_or_else(|| panic!("Missing control {name}"));
+    if name == "Cancel" && app.export_target.is_some() {
+        assert!(
+            rect(830., 670., 256., 46.).contains(pos),
+            "Cancel outside export area: {pos:?}"
+        );
+    }
+    click(ctx, app, pos.x, pos.y);
+}
+
+#[test]
+fn about_and_low_space_dialogs() -> Result<()> {
+    let ctx = Context::default();
+    let mut app = Studio::default();
+    click(&ctx, &mut app, 748., 38.);
+    click_label(&ctx, &mut app, "About");
+    assert!(app.about);
+    click_label(&ctx, &mut app, "Close");
+    assert!(!app.about);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("output.dat");
+    let clip = Arc::new(Clip::test_clip());
+    app.settings.format = Format::Dat;
+    app.export_with_space(clip.clone(), path.clone(), Some(0));
+    assert!(app.job.is_none());
+    click_label(&ctx, &mut app, "Cancel");
+    assert!(app.space_warning.is_none() && !path.exists());
+    app.export_with_space(clip, path.clone(), Some(0));
+    click_label(&ctx, &mut app, "Export anyway");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while app.job.is_some() {
+        assert!(std::time::Instant::now() < deadline);
+        app.tick(&ctx);
+    }
+    assert!(fs::read(path)?.starts_with(b"MohoSwitch1"));
+    Ok(())
+}
+
+#[test]
+fn cancel_button_works_during_disabled_editor() {
+    let ctx = Context::default();
+    let mut app = Studio::default();
+    let progress = Arc::new(Progress::default());
+    let (tx, rx) = mpsc::channel();
+    app.job = Some(rx);
+    app.export_target = Some((PathBuf::from("out.mp4"), progress.clone()));
+    click_label(&ctx, &mut app, "Cancel");
+    assert!(progress.cancelled());
+    tx.send(Err(anyhow::anyhow!("cancelled"))).ok();
+    app.tick(&ctx);
+    assert_eq!(app.status, "Export cancelled");
+    assert!(!app.error && app.export_notice.is_none());
+}
+
+#[test]
+#[ignore = "requires FFmpeg"]
+fn cancel_active_video_keeps_original() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("existing.mp4");
+    fs::write(&path, b"previous")?;
+    let mut app = Studio::default();
+    app.settings.format = Format::Mp4;
+    app.settings.width = 1280;
+    app.settings.height = 720;
+    app.settings.fps = 60;
+    app.export_selection(Arc::new(Clip::test_clip()), path.clone());
+    let p = &app.export_target.as_ref().unwrap().1;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while p.percent() == 0 {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    p.cancel();
+    assert!(p.cancelled());
+    assert!(
+        app.job
+            .take()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))?
+            .is_err()
+    );
+    assert_eq!(fs::read(path)?, b"previous");
+    assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn cancel_active_png_leaves_no_folder() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("sequence");
+    let mut app = Studio::default();
+    app.settings.format = Format::Png;
+    app.settings.fps = 60;
+    app.settings.width = 160;
+    app.settings.height = 90;
+    let mut clip = Clip::test_clip();
+    clip.stereo.resize(96000 * 10, 0.);
+    app.export_selection(Arc::new(clip), path.clone());
+    let p = &app.export_target.as_ref().unwrap().1;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while p.percent() == 0 {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    p.cancel();
+    assert!(p.cancelled());
+    assert!(
+        app.job
+            .take()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))?
+            .is_err()
+    );
+    assert!(!path.exists());
+    assert_eq!(fs::read_dir(dir.path())?.count(), 0);
+    Ok(())
+}

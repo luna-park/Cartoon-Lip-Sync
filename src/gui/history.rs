@@ -90,7 +90,8 @@ impl Studio {
     }
 
     pub(super) fn history_bar(&mut self, ui: &mut Ui, h: f32) {
-        let ready = self.job.is_none()
+        let ready = ui.is_enabled()
+            && self.job.is_none()
             && self.pending.is_none()
             && !self.closing
             && self.history.gesture.is_none();

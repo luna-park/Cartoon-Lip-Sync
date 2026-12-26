@@ -124,11 +124,13 @@ pub(super) fn write_sequence(
     frames: &[Option<Pose>],
     eye_pose: impl Fn(usize) -> Option<crate::eyes::EyePose>,
     render: impl Fn(usize, Option<Pose>) -> Vec<u8>,
+    progress: &super::Progress,
 ) -> Result<()> {
     fs::create_dir(dir)?;
     let mut cache = HashMap::new();
     let mut previous = None;
     for (i, &pose) in frames.iter().enumerate() {
+        progress.frame(i, frames.len())?;
         let current = eye_pose(i);
         // A repeated viseme can have different geometry on every frame.
         if current != previous || (s.procedural && pose.is_some()) {

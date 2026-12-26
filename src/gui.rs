@@ -1,5 +1,7 @@
 mod canvas;
 mod export_name;
+mod export_ui;
+use crate::studio::progress::Progress;
 mod eye_layer;
 mod handles;
 mod track;
@@ -8,6 +10,7 @@ mod history;
 mod layers;
 mod projects;
 mod recent;
+mod recovery;
 use crate::studio::project::{Project, is_project};
 use projects::Action;
 #[cfg(test)]
@@ -113,6 +116,7 @@ enum Done {
     VadReady,
     CurvesReady,
     Saved(PathBuf, Format),
+    Recovered(Box<Project>),
     Picture(crate::picture::Picture),
 }
 #[derive(Default)]
@@ -136,7 +140,10 @@ struct Studio {
     eye_preview: Option<(crate::eyes::Expression, u8, egui::TextureHandle)>,
     clip: Option<Arc<Clip>>,
     job: Option<mpsc::Receiver<Result<Done>>>,
-    export_target: Option<PathBuf>,
+    export_target: Option<(PathBuf, Arc<Progress>)>,
+    space_warning: Option<export_ui::SpaceWarning>,
+    about: bool,
+    recovery: recovery::Recovery,
     export_notice: Option<String>,
     status: String,
     error: bool,
@@ -212,7 +219,7 @@ impl Studio {
                 .set_file_name(name)
         };
         if let Some(path) = dialog.save_file() {
-            self.export_selection(clip, path);
+            self.check_space(clip, path);
         }
     }
     fn export_selection(&mut self, clip: Arc<Clip>, path: PathBuf) {
@@ -225,13 +232,14 @@ impl Studio {
         } else {
             path
         };
-        self.export_target = Some(path.clone());
+        let progress = Arc::new(Progress::default());
+        self.export_target = Some((path.clone(), progress.clone()));
         self.start("Exporting…", move || {
-            if add_extension {
-                clip.export(&path, s, background.as_ref(), &edits)?;
-            } else {
-                clip.export_selected(&path, s, background.as_ref(), &edits)?;
-            }
+            anyhow::ensure!(
+                !add_extension || !path.try_exists()?,
+                "The destination already exists. Choose a different name."
+            );
+            clip.export_selected(&path, s, background.as_ref(), &edits, &progress)?;
             Ok(Done::Saved(path, s.format))
         });
     }
@@ -299,6 +307,12 @@ impl Studio {
             };
             self.job = None;
             let target = self.export_target.take();
+            if let Some((_, progress)) = &target
+                && progress.cancelled()
+            {
+                self.status = "Export cancelled".into();
+                return;
+            }
             match result {
                 Ok(Done::CurvesReady) => {
                     let before = self.snapshot();
@@ -330,12 +344,19 @@ impl Studio {
                     self.history.record(before, &self.snapshot());
                     self.status = "Ready to play".into();
                 }
+                Ok(Done::Recovered(p)) => {
+                    self.restore(ctx, None, *p);
+                    self.recovery.restored();
+                    self.status =
+                        "Recovered copy. Save as a new project to keep your changes.".into();
+                }
                 Ok(Done::Opened(path, p)) => {
                     self.restore(ctx, Some(path), *p);
                     self.remember_project();
                 }
                 Ok(Done::Written(path, p, next)) => {
                     self.saved = *p;
+                    self.recovery.clear();
                     self.status = "Project saved".into();
                     self.saved_project_path(path);
                     self.remember_project();
@@ -355,7 +376,7 @@ impl Studio {
                 Err(e) => {
                     self.error = true;
                     self.status = match &target {
-                        Some(path) => format!("Could not export to {}\n{e:#}", path.display()),
+                        Some((path, _)) => format!("Could not export to {}\n{e:#}", path.display()),
                         None => format!("{e:#}"),
                     };
                     if let Some(c) = &self.clip {
@@ -596,6 +617,10 @@ impl Studio {
             left += width + 4.;
         }
         self.picture_buttons(ui, x);
+        if let Some((_, progress)) = &self.export_target {
+            self.export_progress(ui, x, h - 90., w, progress);
+            return;
+        }
         if button(
             ui,
             rect(x, h - 90., w, 46.),
@@ -840,6 +865,9 @@ impl eframe::App for Studio {
         );
         label(ui, 66., 28., 23., WHITE, APP_NAME);
         label(ui, 67., 54., 14., MINT, "luna-park discoteque");
+        self.recovery_ui(ui);
+        self.about_dialog(ui);
+        self.space_dialog(ui);
         self.export_dialog(ui);
         self.history_bar(ui, h);
         self.project_bar(ui, w);
@@ -995,9 +1023,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
                 recent: recent::Recent::load(),
                 ..Default::default()
             };
-            if let Some(path) = path {
-                app.open(path);
-            }
+            app.init_recovery(path);
             Ok(Box::new(app))
         }),
     )

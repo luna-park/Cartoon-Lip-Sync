@@ -1,5 +1,7 @@
 pub mod edits;
 mod output;
+pub mod progress;
+use progress::Progress;
 #[cfg(test)]
 mod quality;
 mod vad;
@@ -145,7 +147,11 @@ impl Clip {
         })
     }
     fn write_pcm(&self, out: &mut impl Write) -> Result<()> {
+        self.write_pcm_checked(out, &Progress::default())
+    }
+    fn write_pcm_checked(&self, out: &mut impl Write, progress: &Progress) -> Result<()> {
         for chunk in self.stereo.chunks(65536) {
+            progress.check()?;
             let bytes: Vec<_> = chunk.iter().flat_map(|x| x.to_le_bytes()).collect();
             out.write_all(&bytes)?;
         }
@@ -325,7 +331,7 @@ impl Clip {
             !out.try_exists()?,
             "The destination already exists. Choose a different name."
         );
-        self.export_selected(out, s, picture, edits)
+        self.export_selected(out, s, picture, edits, &Progress::default())
     }
 
     /// The native save dialog has approved this exact destination. Files are
@@ -336,7 +342,9 @@ impl Clip {
         s: Settings,
         picture: Option<&Picture>,
         edits: &Edits,
+        progress: &Progress,
     ) -> Result<()> {
+        progress.check()?;
         ensure!(
             !s.detect_speech || self.has_vad(),
             "Run speech detection before exporting"
@@ -366,6 +374,7 @@ impl Clip {
         let frames = self.edited_timeline(s, edits);
         if s.format == Format::Dat {
             output::write_dat(std::io::BufWriter::new(fs::File::create(&temp)?), &frames)?;
+            progress.commit()?;
             finish_file(&temp, out)?;
             return Ok(());
         }
@@ -421,12 +430,13 @@ impl Clip {
             }
         };
         if s.format == Format::Png {
-            output::write_sequence(&temp, s, &frames, eye_pose, render)?;
+            output::write_sequence(&temp, s, &frames, eye_pose, render, progress)?;
+            progress.commit()?;
             fs::rename(temp, out)?;
             return Ok(());
         }
         let sound = stage.path().join("preview.f32");
-        self.write_pcm(&mut fs::File::create(&sound)?)?;
+        self.write_pcm_checked(&mut fs::File::create(&sound)?, progress)?;
         let log = stage.path().join("encoder.log");
         let mut cmd = crate::ffmpeg()?;
         cmd.args([
@@ -514,21 +524,34 @@ impl Clip {
         let mut pipe = ff.stdin.take().unwrap();
         let mut cache = std::collections::HashMap::new();
         let mut previous = None;
-        let written = frames.into_iter().enumerate().try_for_each(|(i, p)| {
-            let current = eye_pose(i);
-            if previous != current {
-                cache.clear();
-                previous = current;
-            }
-            if s.procedural && p.is_some() {
-                pipe.write_all(&render(i, p))
-            } else {
-                pipe.write_all(cache.entry(p).or_insert_with(|| render(i, p)))
-            }
-        });
+        let total = frames.len();
+        let written = frames
+            .into_iter()
+            .enumerate()
+            .try_for_each(|(i, p)| -> Result<()> {
+                progress.frame(i, total)?;
+                let current = eye_pose(i);
+                if previous != current {
+                    cache.clear();
+                    previous = current;
+                }
+                if s.procedural && p.is_some() {
+                    pipe.write_all(&render(i, p))?;
+                } else {
+                    pipe.write_all(cache.entry(p).or_insert_with(|| render(i, p)))?;
+                }
+                Ok(())
+            });
+        // EOF lets FFmpeg close its output even when invoked via a Windows shim.
         drop(pipe);
-        ensure!(ff.wait()?.success(), "FFmpeg: {}", fs::read_to_string(log)?);
+        if written.is_ok() {
+            let _ = progress.frame(total, total);
+        }
+        let status = ff.wait()?;
+        progress.check()?;
+        ensure!(status.success(), "FFmpeg: {}", fs::read_to_string(log)?);
         written?;
+        progress.commit()?;
         finish_file(&temp, out)?;
         Ok(())
     }

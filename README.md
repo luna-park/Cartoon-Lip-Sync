@@ -20,6 +20,15 @@ Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releas
 
 **New in 0.10.2** · [The editor retries briefly locked files on Windows and shows the export result.](#export)
 
+## Reliability in the 0.13.0 development build
+
+The download above is 0.10.2. Build from source to try these changes. Open **Project > About** for the version, author, license and support links.
+
+- The export button shows frame progress. Choose **Cancel** before final replacement to keep the previous file. The encoder may take a moment to finish closing its files.
+- On Windows, **Low disk space** compares estimated output and temporary audio with space on the destination drive. Choose **Cancel** to change the destination or **Export anyway** to proceed. Compressed sizes vary.
+- Every 15 seconds the editor checks for unsaved changes and writes a recovery copy in the background. After a crash choose **Recover copy** and save it under a new name. **Later** keeps it for another launch. **Discard copy** deletes it. Changes after the last completed copy can be lost.
+- Recovery files can contain audio, photos and edits. The recovery folder is next to `recent.json`, under `data/recovery` in portable builds or `%LOCALAPPDATA%/CartoonLipSync/recovery` in Windows development builds. Share the original ZIP, never your working folder.
+
 ## Make your first clip
 
 1. Open a recording with **Open audio** or drop a WAV, MP3, OGG, FLAC or M4A file onto the window. Press **Space** to play or pause.

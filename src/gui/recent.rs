@@ -94,6 +94,10 @@ impl Recent {
         Ok(())
     }
 
+    pub(super) fn recovery_dir(&self) -> Option<PathBuf> {
+        self.file.as_ref().map(|p| p.with_file_name("recovery"))
+    }
+
     fn export_file(&self) -> Option<PathBuf> {
         self.file
             .as_ref()

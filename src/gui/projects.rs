@@ -88,6 +88,9 @@ impl Studio {
         self.editor = Default::default();
     }
     pub(super) fn restore(&mut self, ctx: &egui::Context, path: Option<PathBuf>, p: Project) {
+        if path.is_some() {
+            self.recovery.clear();
+        }
         self.canvas = Default::default();
         self.history = Default::default();
         self.apply_scene(ctx, &p);
@@ -128,6 +131,15 @@ impl Studio {
         if path.extension().is_none() {
             path.set_extension("cls");
         }
+        if let Some(dir) = self.recent.recovery_dir()
+            && let Some(parent) = path.parent()
+            && (recent::same(&dir, parent)
+                || matches!((dir.canonicalize(), parent.canonicalize()), (Ok(a), Ok(b)) if recent::same(&a,&b)))
+        {
+            self.error = true;
+            self.status = "Choose a location outside the automatic recovery folder.".into();
+            return;
+        }
         let p = self.snapshot();
         self.start("Saving project…", move || {
             p.save(&path)?;
@@ -137,9 +149,13 @@ impl Studio {
 
     pub(super) fn proceed(&mut self, ctx: &egui::Context, action: Action) {
         match action {
-            Action::New => self.restore(ctx, None, Project::default()),
+            Action::New => {
+                self.recovery.clear();
+                self.restore(ctx, None, Project::default());
+            }
             Action::Open(path) => self.open(path),
             Action::Close => {
+                self.recovery.clear();
                 self.closing = true;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
@@ -147,7 +163,7 @@ impl Studio {
     }
     pub(super) fn request(&mut self, ctx: &egui::Context, action: Action) {
         self.stop();
-        if self.saved.same_content(&self.snapshot()) {
+        if !self.dirty() {
             self.proceed(ctx, action);
         } else {
             self.pending = Some(action);
@@ -155,9 +171,60 @@ impl Studio {
         }
     }
 
+    pub(super) fn about_dialog(&mut self, ui: &mut Ui) {
+        if !self.about {
+            return;
+        }
+        let response = egui::Modal::new("about".into()).show(ui.ctx(), |ui| {
+            ui.heading(crate::app_title());
+            ui.label("luna-park discoteque");
+            ui.label("MIT License");
+            ui.horizontal(|ui| {
+                for (title, url) in [
+                    ("GitHub", "https://github.com/luna-park/Cartoon-Lip-Sync"),
+                    (
+                        "Report an issue",
+                        "https://github.com/luna-park/Cartoon-Lip-Sync/issues",
+                    ),
+                    (
+                        "Licenses",
+                        "https://github.com/luna-park/Cartoon-Lip-Sync/tree/main/licenses",
+                    ),
+                ] {
+                    if ui.link(title).on_hover_text(url).clicked() {
+                        // This build of egui-winit has no webbrowser feature.
+                        #[cfg(windows)]
+                        let mut open = std::process::Command::new("explorer.exe");
+                        #[cfg(target_os = "macos")]
+                        let mut open = std::process::Command::new("open");
+                        #[cfg(not(any(windows, target_os = "macos")))]
+                        let mut open = std::process::Command::new("xdg-open");
+                        if let Err(e) = open.arg(url).spawn() {
+                            self.error = true;
+                            self.status = format!("Could not open {url}: {e}");
+                        }
+                    }
+                }
+            });
+            ui.label("Third-party notices are in the licenses folder of the portable edition.");
+            ui.collapsing("MIT license text", |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(240.)
+                    .show(ui, |ui| {
+                        ui.label(include_str!("../../LICENSE"));
+                    });
+            });
+            ui.button("Close").clicked()
+        });
+        if response.inner || response.should_close() {
+            self.about = false;
+        }
+        ui.disable();
+    }
+
     pub(super) fn project_bar(&mut self, ui: &mut Ui, w: f32) {
         let ctx = ui.ctx().clone();
-        let dirty = !self.saved.same_content(&self.snapshot());
+        let dirty = self.dirty();
         let busy = self.job.is_some();
         if ctx.input(|i| i.viewport().close_requested()) && !self.closing && (busy || dirty) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -251,6 +318,11 @@ impl Studio {
                     recent = self.recent_menu(ui);
                     ui.separator();
                 }
+            }
+            ui.separator();
+            if ui.button("About").clicked() {
+                self.about = true;
+                ui.close();
             }
         });
         if let Some(path) = recent {
