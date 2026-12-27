@@ -622,6 +622,28 @@ fn replace_selected_video() -> Result<()> {
     let video = fs::read(&path)?;
     assert!(stale.is_dir());
     assert_ne!(previous, video);
+    let rgb = crate::execute(
+        crate::ffmpeg()?
+            .args(["-v", "error", "-i"])
+            .arg(&path)
+            .args([
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "rgb24",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ]),
+    )?;
+    assert_eq!(rgb.len(), 160 * 90 * 3);
+    for (decoded, expected) in rgb[..3].iter().zip(app.settings.color) {
+        assert!(
+            decoded.abs_diff(expected) < 8,
+            "wrong replacement color: {:?}",
+            &rgb[..3]
+        );
+    }
     assert_eq!(&video[4..8], b"ftyp");
     app.settings.procedural = true;
     app.export_selection(clip, path.clone());
@@ -837,4 +859,100 @@ fn cancel_active_png_leaves_no_folder() -> Result<()> {
     assert!(!path.exists());
     assert_eq!(fs::read_dir(dir.path())?.count(), 0);
     Ok(())
+}
+
+#[test]
+fn full_hd_controls_fit_at_windows_scales() {
+    for dpi in [1., 1.25, 1.5, 2.] {
+        let ctx = Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut app = Studio::default();
+        app.install_clip(Some(Arc::new(Clip::test_clip())), 0.);
+        app.track.open = true;
+        let mut last = std::collections::HashMap::new();
+        // Full HD minus taskbar and title bar, followed by a larger viewport.
+        for pixels in [
+            vec2(1920., 1080. - 80. * dpi),
+            vec2(600., 420.) * dpi,
+            vec2(2560., 1700.),
+        ] {
+            for _ in 0..5 {
+                let mut input = RawInput::default();
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(dpi);
+                input.screen_rect = Some(Rect::from_min_size(
+                    Pos2::ZERO,
+                    pixels / (dpi * ctx.zoom_factor()),
+                ));
+                let mut out = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+                out.textures_delta.clear();
+                last.clear();
+                for s in &out.shapes {
+                    if let egui::Shape::Text(t) = &s.shape {
+                        last.insert(
+                            t.galley.text().to_string(),
+                            Rect::from_min_size(t.pos, t.galley.size()),
+                        );
+                    }
+                }
+            }
+            let bounds = Rect::from_min_size(Pos2::ZERO, pixels / ctx.pixels_per_point());
+            for label in [
+                "Open audio",
+                "Play",
+                "Visemes",
+                "Export video",
+                "Paste",
+                "Save",
+            ] {
+                let control = last
+                    .get(label)
+                    .unwrap_or_else(|| panic!("missing {label} at {dpi}"));
+                assert!(
+                    bounds.contains_rect(*control),
+                    "{label} at {dpi}: {control:?} outside {bounds:?}"
+                );
+            }
+            assert!(
+                last["Paste"].bottom() < last["Export video"].top(),
+                "scale {dpi}: {:?} vs {:?}",
+                last["Paste"],
+                last["Export video"]
+            );
+            let button = if app.settings.format == Format::Mp4 {
+                "MOV"
+            } else {
+                "MP4"
+            };
+            let pos = last[button].center();
+            let previous = app.settings.format;
+            for pressed in [false, true, false] {
+                let mut input = RawInput {
+                    screen_rect: Some(bounds),
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(dpi);
+                input.events = vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ];
+                let mut out = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+                out.textures_delta.clear();
+            }
+            assert_ne!(previous, app.settings.format);
+        }
+        assert!((ctx.pixels_per_point() - dpi).abs() < 0.001);
+    }
 }

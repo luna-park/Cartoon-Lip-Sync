@@ -143,6 +143,7 @@ struct Studio {
     export_target: Option<(PathBuf, Arc<Progress>)>,
     space_warning: Option<export_ui::SpaceWarning>,
     about: bool,
+    fitted_zoom: Option<f32>,
     recovery: recovery::Recovery,
     export_notice: Option<String>,
     status: String,
@@ -846,7 +847,24 @@ impl eframe::App for Studio {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.tick(ui.ctx());
         let size = ui.available_size();
-        let (w, h) = (size.x, size.y);
+        // Keep the fixed controls within the client area on high-DPI displays.
+        // Derive the available logical size before our own zoom to avoid feedback.
+        let zoom = ui.ctx().zoom_factor();
+        let logical = size * zoom;
+        let fit = (logical.x / 900.).min(logical.y / 740.);
+        if fit > 0. && (fit < zoom - 0.001 || self.fitted_zoom.is_some()) {
+            let preferred = *self.fitted_zoom.get_or_insert(zoom);
+            let target = preferred.min(fit);
+            if fit >= preferred {
+                self.fitted_zoom = None;
+            }
+            if (zoom - target).abs() > 0.001 {
+                ui.ctx().set_zoom_factor(target);
+                ui.ctx()
+                    .request_discard("fit editor controls to the client area");
+            }
+        }
+        let (w, h) = (size.x.max(900.), size.y.max(740.));
         ui.painter().rect_filled(ui.max_rect(), 0, BG);
         let logo = self.logo.get_or_insert_with(|| {
             let icon = app_icon();
@@ -1010,7 +1028,7 @@ pub fn run(path: Option<PathBuf>) -> Result<()> {
             .with_icon(app_icon())
             .with_title(crate::app_title())
             .with_inner_size([1130., 760.])
-            .with_min_inner_size([900., 740.])
+            .with_min_inner_size([600., 420.])
             .with_drag_and_drop(true),
         ..Default::default()
     };

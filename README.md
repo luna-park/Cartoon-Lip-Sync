@@ -6,7 +6,7 @@
 
 <p align="center">
   Turn a voice recording into a talking character on Windows.<br>
-  <a href="https://github.com/luna-park/Cartoon-Lip-Sync/releases/tag/v0.10.2">Download v0.10.2 for Windows x64</a> · <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
+  <a href="https://github.com/luna-park/Cartoon-Lip-Sync/releases/tag/v1.0.0">Download v1.0.0 for Windows x64</a> · <a href="README.ru.md">Русский</a> · <a href="#build-from-source">Build from source</a> · <a href="#export">Export</a> · <a href="LICENSE">MIT license</a>
 </p>
 
 <p align="center">
@@ -16,18 +16,18 @@
 
 Cartoon Lip Sync picks mouth shapes from audio and lets you adjust the timing frame by frame. Choose one of four mouth styles and time changes in expression on a separate [eye track](#eyes-and-eyebrows). Zoom in to position the eyes and mouth on a photo, then preview the animation with sound. Processing runs locally. No account, transcript or language selection is required.
 
-Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releases/download/v0.10.2/CartoonLipSync-0.10.2-win64.zip), extract the whole folder, then run `CartoonLipSync.exe`. No installation or first-run download is required. The interface is in English. A [Russian guide](README.ru.md) is also available.
+Download the [portable ZIP](https://github.com/luna-park/Cartoon-Lip-Sync/releases/download/v1.0.0/CartoonLipSync-1.0.0-win64.zip), extract the whole folder, then run `CartoonLipSync.exe`. No installation or first-run download is required. The interface is in English. A [Russian guide](README.ru.md) is also available.
 
-**New in 0.10.2** · [The editor retries briefly locked files on Windows and shows the export result.](#export)
+## What's new in 1.0.0
 
-## Reliability in the 0.13.0 development build
-
-The download above is 0.10.2. Build from source to try these changes. Open **Project > About** for the version, author, license and support links.
+Open **Project > About** for the version, author, license and support links.
 
 - The export button shows frame progress. Choose **Cancel** before final replacement to keep the previous file. The encoder may take a moment to finish closing its files.
 - On Windows, **Low disk space** compares estimated output and temporary audio with space on the destination drive. Choose **Cancel** to change the destination or **Export anyway** to proceed. Compressed sizes vary.
 - Every 15 seconds the editor checks for unsaved changes and writes a recovery copy in the background. After a crash choose **Recover copy** and save it under a new name. **Later** keeps it for another launch. **Discard copy** deletes it. Changes after the last completed copy can be lost.
 - Recovery files can contain audio, photos and edits. The recovery folder is next to `recent.json`, under `data/recovery` in portable builds or `%LOCALAPPDATA%/CartoonLipSync/recovery` in Windows development builds. Share the original ZIP, never your working folder.
+
+The editor scales down when the window is too small for the controls at the current Windows display scale. Enlarge the window to restore the previous scale. The exported resolution stays the same.
 
 ## Make your first clip
 
@@ -120,7 +120,7 @@ cargo run --locked -- generate scene.cls outputs/frames --png-sequence
 - `make verify-media` checks exported media with FFmpeg and ffprobe. It requires the model above and Python 3.10+.
 - `make release` builds and verifies a portable Windows ZIP locally. Both ONNX models are embedded in the EXE. Extract the entire archive and launch `CartoonLipSync.exe`. No first-run download is needed.
 
-Releases are built and published manually. See the [roadmap to 1.0.0](ROADMAP.md), [Makefile reference](makefile.md), [portable build guide](docs/portable.md), [CLI reference](docs/cli.md) and [project format](docs/spec/0003-project-files.md) in Russian.
+Releases are built and published manually. See the [roadmap](ROADMAP.md), [Makefile reference](makefile.md), [portable build guide](docs/portable.md), [CLI reference](docs/cli.md) and [project format](docs/spec/0003-project-files.md) in Russian.
 
 ## License
 

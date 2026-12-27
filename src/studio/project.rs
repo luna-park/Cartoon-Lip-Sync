@@ -790,4 +790,62 @@ mod tests {
         assert!(json["settings"].get("eyes").is_none());
         Ok(())
     }
+
+    #[test]
+    fn all_project_formats_survive_transfer_and_save_as() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut clip = Clip::test_clip();
+        clip.path = "absent.wav".into();
+        clip.stereo[12] = 0.25;
+        clip.vad.set(vec![false; 32]).unwrap();
+        let mut scene = Project {
+            clip: Some(Arc::new(clip)),
+            photo: Some(Picture::from_rgba(image::RgbaImage::from_pixel(
+                5,
+                3,
+                image::Rgba([1, 2, 3, 255]),
+            ))?),
+            visible: true,
+            ..Default::default()
+        };
+        scene.settings.placement.x = 38.;
+        for version in 1..=VERSION {
+            match version {
+                1 => (),
+                2 => {
+                    scene.edits.assign(3..8, 24, 48000, Some(Some(Pose::Open)));
+                }
+                3 => scene.settings.detect_speech = true,
+                4 => scene.settings.eyes = Some(Default::default()),
+                5 => {
+                    scene
+                        .edits
+                        .set_eye(5..9, 24, 48000, Some(crate::eyes::Eyes::default().into()));
+                }
+                _ => panic!("missing format fixture"),
+            }
+            let src = dir.path().join(format!("v{version}.cls"));
+            let copy = dir.path().join(format!("copy-{version}.cls"));
+            scene.save(&src)?;
+            let bytes = fs::read(&src)?;
+            Project::open(&src)?.save(&copy)?;
+            assert_eq!(fs::read(&src)?, bytes);
+            let restored = Project::open(&copy)?;
+            let mut z = ZipArchive::new(File::open(copy)?)?;
+            let manifest: Manifest =
+                serde_json::from_slice(&read_entry(&mut z, "project.json", MAX_MANIFEST)?)?;
+            assert_eq!(manifest.format, version);
+            assert_eq!(restored.settings, scene.settings);
+            assert_eq!(restored.edits, scene.edits);
+            assert_eq!(
+                restored.clip.unwrap().stereo,
+                scene.clip.as_ref().unwrap().stereo
+            );
+            assert_eq!(
+                restored.photo.unwrap().pixels.data(),
+                scene.photo.as_ref().unwrap().pixels.data()
+            );
+        }
+        Ok(())
+    }
 }
